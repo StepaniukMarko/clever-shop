@@ -39,43 +39,118 @@
 {% endblock %}
 
 {% block content %}
-<!-- HERO — full-image, product-focused -->
-<section class="hero hero--premium hero--visual">
-    <div class="hero-image-bg">
-        <img src="{{ url_for('static', filename='photo_2026-04-06_23-14-19.jpg') }}" alt="Clever Shop — брендовий одяг з Європи" class="hero-bg-img">
-        <div class="hero-overlay"></div>
-    </div>
-    <div class="hero-content hero-content--overlay">
-        <h1>Оригінальний брендовий<br>одяг з Європи</h1>
-        <p class="hero-brands">Calvin Klein · Boss · Tommy Hilfiger · Massimo Dutti · Premiata</p>
-        <a href="#products" class="btn btn-primary btn-lg hero-cta-btn">Переглянути каталог</a>
-    </div>
-</section>
+{% set home_brand_names = products | map(attribute='brand') | reject('equalto', none) | reject('equalto', '') | unique | list %}
+{% set home_lookbook_products = products | selectattr('image_url') | list %}
 
-<!-- CATEGORIES — visual cards -->
-<section class="section section-light categories-visual">
-    <div class="categories-grid">
-        <a href="/?gender=men#products" class="category-card">
-            {% if men_image %}
-            <img src="{{ men_image }}" alt="Чоловічий одяг" loading="lazy">
-            {% else %}
-            <div class="category-card__placeholder"></div>
-            {% endif %}
-            <div class="category-card__label">Чоловікам</div>
-        </a>
-        <a href="/?gender=women#products" class="category-card">
-            {% if women_image %}
-            <img src="{{ women_image }}" alt="Жіночий одяг" loading="lazy">
-            {% else %}
-            <div class="category-card__placeholder"></div>
-            {% endif %}
-            <div class="category-card__label">Жінкам</div>
-        </a>
+{% macro home_product_tile(product, label='') %}
+<article class="home-product-card">
+    <a class="home-product-card__media" href="/product/{{ product.id }}" aria-label="Переглянути {{ product.brand }} {{ product.name }}">
+        {% if product.image_url %}
+        <img src="{{ product.image_url|ensure_https }}" alt="{{ product.brand }} {{ product.name }}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.hidden=false;">
+        {% endif %}
+        <span class="home-product-card__fallback" {% if product.image_url %}hidden{% endif %}>Фото товару відсутнє</span>
+        {% if label %}<span class="home-product-card__label">{{ label }}</span>{% endif %}
+        {% if product.stock is not none and product.stock <= 5 and product.stock > 0 %}
+        <span class="home-product-card__stock">Залишилось мало</span>
+        {% elif not product.stock %}
+        <span class="home-product-card__stock">Немає в наявності</span>
+        {% endif %}
+    </a>
+    <div class="home-product-card__details">
+        <p class="home-product-card__brand">{{ product.brand }}</p>
+        <h3><a href="/product/{{ product.id }}">{{ product.name }}</a></h3>
+        <p class="home-product-card__price">{{ "{:,.0f}".format(product.price).replace(",", " ") }} грн</p>
     </div>
-</section>
+</article>
+{% endmacro %}
+
+<div class="home-page">
+    <div class="home-announcement">
+        <span>Clever Shop · онлайн-каталог одягу</span>
+        <a href="/delivery">Доставка та оплата <span aria-hidden="true">→</span></a>
+    </div>
+
+    <section class="home-hero" aria-labelledby="home-hero-title">
+        <img class="home-hero__image" src="{{ url_for('static', filename='photo_2026-04-06_23-14-19.jpg') }}" alt="Магазин Clever Shop у Вінниці" fetchpriority="high">
+        <div class="home-hero__shade"></div>
+        <div class="home-hero__content">
+            <p class="home-eyebrow">Clever Shop · Вінниця</p>
+            <h1 id="home-hero-title">Стиль, що починається з деталей</h1>
+            <p class="home-hero__description">Досліджуйте одяг і бренди, представлені в каталозі Clever Shop.</p>
+            {% if home_brand_names %}
+            <p class="home-hero__brands">
+                {% for brand in home_brand_names[:5] %}<span>{{ brand }}</span>{% endfor %}
+            </p>
+            {% endif %}
+            <div class="home-hero__actions">
+                <a class="home-button home-button--light" href="#new-arrivals">Нові надходження</a>
+                <a class="home-button home-button--outline" href="#products">Увесь каталог</a>
+            </div>
+        </div>
+        <span class="home-hero__index" aria-hidden="true">01 / CLEVER SHOP</span>
+    </section>
+
+    <section class="home-categories" aria-labelledby="home-categories-title">
+        <div class="home-section-heading">
+            <div>
+                <p class="home-eyebrow home-eyebrow--dark">SHOP BY CATEGORY</p>
+                <h2 id="home-categories-title">Знайдіть свій напрям</h2>
+            </div>
+            <p>Оберіть категорію, щоб перейти до відповідних товарів у каталозі.</p>
+        </div>
+        <div class="home-category-grid">
+            <a href="/?gender=men#products" class="home-category-card">
+                <span class="home-category-card__media">
+                    {% if men_image %}
+                    <img src="{{ men_image|ensure_https }}" alt="Товар із чоловічої категорії" loading="lazy">
+                    {% else %}
+                    <span class="home-category-card__fallback" aria-hidden="true"></span>
+                    {% endif %}
+                </span>
+                <span class="home-category-card__label"><span>Чоловікам</span><span aria-hidden="true">↗</span></span>
+            </a>
+            <a href="/?gender=women#products" class="home-category-card">
+                <span class="home-category-card__media">
+                    {% if women_image %}
+                    <img src="{{ women_image|ensure_https }}" alt="Товар із жіночої категорії" loading="lazy">
+                    {% else %}
+                    <span class="home-category-card__fallback" aria-hidden="true"></span>
+                    {% endif %}
+                </span>
+                <span class="home-category-card__label"><span>Жінкам</span><span aria-hidden="true">↗</span></span>
+            </a>
+        </div>
+    </section>
+
+    <section class="home-arrivals" id="new-arrivals" aria-labelledby="home-arrivals-title">
+        <div class="home-section-heading">
+            <div>
+                <p class="home-eyebrow home-eyebrow--dark">NEW ARRIVALS</p>
+                <h2 id="home-arrivals-title">Нові надходження</h2>
+            </div>
+            <a class="home-text-link" href="#products">Перейти до каталогу <span aria-hidden="true">→</span></a>
+        </div>
+        {% if products %}
+        <div class="home-product-grid">
+            {% for product in products[:4] %}
+            {{ home_product_tile(product, 'Нове') }}
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="home-empty-state">У каталозі поки немає товарів.</p>
+        {% endif %}
+    </section>
+</div>
 
 <!-- CATALOG -->
 <section class="section section-light" id="products">
+    <div class="home-section-heading home-catalog-heading">
+        <div>
+            <p class="home-eyebrow home-eyebrow--dark">SHOP ALL</p>
+            <h2>Увесь каталог</h2>
+        </div>
+        <p>Переглядайте наявні товари та використовуйте фільтри для підбору.</p>
+    </div>
     <div class="category-section">
         <div class="category-toggle">
             <a href="/?gender={% if gender == 'men' %}{% else %}men{% endif %}#products" 
@@ -214,160 +289,97 @@
     </div>
 </section>
 
-<!-- TRUST — Чому нам довіряють -->
-<section class="trust-section trust-section--minimal">
-    <div class="trust-badges">
-        <a href="/brands" class="trust-badge">
-            <div class="trust-icon">✓</div>
-            <span class="trust-badge-text">Тільки оригінал</span>
-            <span class="trust-badge-sub2">Перевірений одяг з Європи</span>
-        </a>
-        <a href="/delivery" class="trust-badge">
-            <div class="trust-icon">🚚</div>
-            <span class="trust-badge-text">Доставка 1-2 дні</span>
-            <span class="trust-badge-sub2">Нова Пошта по всій Україні</span>
-        </a>
-        <a href="/delivery" class="trust-badge">
-            <div class="trust-icon">📸</div>
-            <span class="trust-badge-text">Фото перед відправкою</span>
-            <span class="trust-badge-sub2">Бачите товар до отримання</span>
-        </a>
-        <a href="/returns" class="trust-badge">
-            <div class="trust-icon">↩️</div>
-            <span class="trust-badge-text">Обмін 14 днів</span>
-            <span class="trust-badge-sub2">Не підійшло — обміняємо</span>
-        </a>
-        <a href="https://t.me/clevershopv" target="_blank" class="trust-badge">
-            <div class="trust-icon">💬</div>
-            <span class="trust-badge-text">Підтримка 24/7</span>
-            <span class="trust-badge-sub2">Telegram, телефон, Instagram</span>
-        </a>
+{% set featured_products = products[4:8] if products|length > 4 else products[:1] %}
+{% if featured_products %}
+<section class="home-featured" aria-labelledby="home-featured-title">
+    <div class="home-section-heading">
+        <div>
+            <p class="home-eyebrow home-eyebrow--dark">FEATURED COLLECTION</p>
+            <h2 id="home-featured-title">Ще з каталогу</h2>
+        </div>
+        <a class="home-text-link" href="#products">Усі товари <span aria-hidden="true">→</span></a>
+    </div>
+    <div class="home-product-grid home-product-grid--featured">
+        {% for product in featured_products %}
+        {{ home_product_tile(product) }}
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+{% if home_brand_names %}
+<section class="home-brands" aria-labelledby="home-brands-title">
+    <div class="home-section-heading">
+        <div>
+            <p class="home-eyebrow home-eyebrow--dark">BRANDS</p>
+            <h2 id="home-brands-title">Бренди в каталозі</h2>
+        </div>
+        <a class="home-text-link" href="/brands">Про бренди <span aria-hidden="true">→</span></a>
+    </div>
+    <ul class="home-brand-list">
+        {% for brand in home_brand_names[:10] %}
+        <li>{{ brand }}</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+
+<section class="home-benefits" aria-labelledby="home-benefits-title">
+    <div class="home-section-heading">
+        <div>
+            <p class="home-eyebrow home-eyebrow--dark">THE CLEVER SHOP EXPERIENCE</p>
+            <h2 id="home-benefits-title">Покупки без зайвого</h2>
+        </div>
+    </div>
+    <div class="home-benefit-grid">
+        <article class="home-benefit">
+            <span class="home-benefit__number">01</span>
+            <h3>Фільтри для підбору</h3>
+            <p>Шукайте товари за брендом, типом, розміром, ціною та наявністю.</p>
+            <a href="#products">Перейти до фільтрів <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="home-benefit">
+            <span class="home-benefit__number">02</span>
+            <h3>Обране під рукою</h3>
+            <p>Зберігайте вподобані товари у списку бажань.</p>
+            <a href="/wishlist">Відкрити обране <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="home-benefit">
+            <span class="home-benefit__number">03</span>
+            <h3>Наявність у картці</h3>
+            <p>Перевіряйте ціну та статус товару перед додаванням у кошик.</p>
+            <a href="#products">Переглянути товари <span aria-hidden="true">→</span></a>
+        </article>
     </div>
 </section>
 
-<!-- TRENDING LOOKS — editorial banners -->
-<section class="section section-light cs-trending-section">
-    <div class="section-header">
-        <h2 class="section-title">Trending Looks</h2>
+<section class="home-lookbook" aria-labelledby="home-lookbook-title">
+    <div class="home-lookbook__copy">
+        <p class="home-eyebrow home-eyebrow--dark">FASHION EDITORIAL</p>
+        <h2 id="home-lookbook-title">Речі з вашого каталогу — у фокусі</h2>
+        <p>Добірка побудована на фотографіях і назвах товарів, які зараз доступні в каталозі.</p>
+        <a class="home-button home-button--dark" href="#products">Дослідити каталог</a>
     </div>
-    <div class="cs-trending">
-        <a href="/?gender=men#products" class="cs-trending__card">
-            <div class="cs-trending__overlay">
-                <span class="cs-trending__tag">Чоловікам</span>
-                <h3 class="cs-trending__title">Urban Casual</h3>
-                <span class="cs-trending__cta">Дивитися →</span>
-            </div>
+    <div class="home-lookbook__grid">
+        {% for product in home_lookbook_products[:2] %}
+        <a class="home-lookbook-card" href="/product/{{ product.id }}" aria-label="Переглянути {{ product.brand }} {{ product.name }}">
+            <img src="{{ product.image_url|ensure_https }}" alt="{{ product.brand }} {{ product.name }}" loading="lazy">
+            <span class="home-lookbook-card__details">
+                <span>{{ product.brand }}</span>
+                <strong>{{ product.name }}</strong>
+                <span aria-hidden="true">↗</span>
+            </span>
         </a>
-        <a href="/?gender=women#products" class="cs-trending__card">
-            <div class="cs-trending__overlay">
-                <span class="cs-trending__tag">Жінкам</span>
-                <h3 class="cs-trending__title">Autumn Essentials</h3>
-                <span class="cs-trending__cta">Дивитися →</span>
-            </div>
+        {% else %}
+        <a class="home-lookbook-card home-lookbook-card--store" href="/about">
+            <img src="{{ url_for('static', filename='photo_2026-04-06_23-14-19.jpg') }}" alt="Магазин Clever Shop у Вінниці" loading="lazy">
+            <span class="home-lookbook-card__details">
+                <span>CLEVER SHOP</span>
+                <strong>Про магазин</strong>
+                <span aria-hidden="true">↗</span>
+            </span>
         </a>
-    </div>
-</section>
-
-<!-- REVIEWS -->
-<section class="section section-light">
-    <div class="section-header">
-        <h2 class="section-title">Відгуки покупців</h2>
-        <p class="section-rating">⭐ 4.9 — більше 200 відгуків у Telegram та Instagram</p>
-    </div>
-    <div class="reviews-grid">
-        <div class="review-card">
-            <div class="review-header">
-                <div class="reviewer-info">
-                    <div class="reviewer-avatar">О</div>
-                    <span class="reviewer-name">Олександр К.</span>
-                </div>
-                <span class="review-rating">⭐⭐⭐⭐⭐</span>
-            </div>
-            <p class="review-text">Замовляв куртку Tommy Hilfiger, прийшла за 2 дні. Якість супер, все оригінальне з бірками. Рекомендую!</p>
-            <span class="review-date">Київ · Підтверджена покупка</span>
-        </div>
-        <div class="review-card">
-            <div class="review-header">
-                <div class="reviewer-info">
-                    <div class="reviewer-avatar">М</div>
-                    <span class="reviewer-name">Марія В.</span>
-                </div>
-                <span class="review-rating">⭐⭐⭐⭐⭐</span>
-            </div>
-            <p class="review-text">Консультант допоміг підібрати розмір по телефону. Плаття Massimo Dutti просто ідеальне! Дякую за сервіс.</p>
-            <span class="review-date">Львів · Підтверджена покупка</span>
-        </div>
-        <div class="review-card">
-            <div class="review-header">
-                <div class="reviewer-info">
-                    <div class="reviewer-avatar">Д</div>
-                    <span class="reviewer-name">Дмитро П.</span>
-                </div>
-                <span class="review-rating">⭐⭐⭐⭐⭐</span>
-            </div>
-            <p class="review-text">Вже третє замовлення. Завжди якісно, швидко і без проблем. Ціни нижче ніж в бутіках Києва.</p>
-            <span class="review-date">Одеса · Підтверджена покупка</span>
-        </div>
-        <div class="review-card">
-            <div class="review-header">
-                <div class="reviewer-info">
-                    <div class="reviewer-avatar">А</div>
-                    <span class="reviewer-name">Анна С.</span>
-                </div>
-                <span class="review-rating">⭐⭐⭐⭐⭐</span>
-            </div>
-            <p class="review-text">Замовила светр Calvin Klein — якість відмінна, сів ідеально. Надіслали фото перед відправкою — приємно!</p>
-            <span class="review-date">Харків · Підтверджена покупка</span>
-        </div>
-    </div>
-</section>
-
-<!-- FASHION EDITORIAL -->
-<section class="section section-light cs-editorial-section">
-    <div class="cs-editorial">
-        <div class="cs-editorial__text">
-            <span class="cs-editorial__tag">Editorial</span>
-            <h2 class="cs-editorial__title">Стиль —<br>це впевненість</h2>
-            <p class="cs-editorial__desc">Ми обираємо тільки ті бренди, які визначають сучасний стиль. Кожна річ у нашому каталозі — це інвестиція у ваш образ.</p>
-            <a href="#products" class="btn btn-primary">Переглянути каталог</a>
-        </div>
-        <div class="cs-editorial__image">
-            <img src="{{ url_for('static', filename='photo_2026-04-05_00-35-20.jpg') }}" alt="Fashion editorial" loading="lazy">
-        </div>
-    </div>
-</section>
-
-<!-- ЯК МИ ПЕРЕВІРЯЄМО ОРИГІНАЛЬНІСТЬ -->
-<section class="section section-light verification-section">
-    <div class="section-header">
-        <h2 class="section-title">Як ми перевіряємо оригінальність</h2>
-    </div>
-    <div class="verification-steps">
-        <div class="verification-step">
-            <div class="verification-step__num">1</div>
-            <h4>Закупка у перевірених постачальників</h4>
-            <p>Замовляємо тільки з офіційних європейських магазинів: Zalando, About You, офіційні сайти брендів</p>
-        </div>
-        <div class="verification-step">
-            <div class="verification-step__num">2</div>
-            <h4>Перевірка бірок</h4>
-            <p>Кожен товар перевіряється на наявність оригінальних бірок, голограм та серійних номерів</p>
-        </div>
-        <div class="verification-step">
-            <div class="verification-step__num">3</div>
-            <h4>Перевірка QR-кодів</h4>
-            <p>Скануємо QR та CLG коди на бірках для підтвердження автентичності через систему бренду</p>
-        </div>
-        <div class="verification-step">
-            <div class="verification-step__num">4</div>
-            <h4>Контроль якості</h4>
-            <p>Перевіряємо стан тканини, швів, фурнітури. Фотографуємо товар з усіх сторін</p>
-        </div>
-        <div class="verification-step">
-            <div class="verification-step__num">5</div>
-            <h4>Фото перед відправкою</h4>
-            <p>Надсилаємо вам фото вашого товару в Telegram перед відправкою Новою Поштою</p>
-        </div>
+        {% endfor %}
     </div>
 </section>
 
@@ -421,6 +433,23 @@
         <a href="/#products">Всі товари →</a>
     </div>
     <div class="recently-viewed-grid"></div>
+</section>
+
+<section class="home-newsletter" aria-labelledby="home-newsletter-title">
+    <div class="home-newsletter__copy">
+        <p class="home-eyebrow">NEWSLETTER</p>
+        <h2 id="home-newsletter-title">Залишайтеся на зв’язку з Clever Shop</h2>
+        <p>Підпишіться на новини магазину. Email буде збережено для підписки.</p>
+    </div>
+    <form class="home-newsletter__form" id="home-newsletter-form">
+        <label for="home-newsletter-email">Електронна пошта</label>
+        <div class="home-newsletter__controls">
+            <input id="home-newsletter-email" name="email" type="email" autocomplete="email" placeholder="name@example.com" required>
+            <button type="submit" class="home-button home-button--light">Підписатися</button>
+        </div>
+        <p class="home-newsletter__status" id="home-newsletter-status" role="status" aria-live="polite"></p>
+        <p class="home-newsletter__privacy">Деталі обробки даних — у <a href="/privacy">політиці конфіденційності</a>.</p>
+    </form>
 </section>
 
 <button class="scroll-top" id="scroll-top" onclick="window.scrollTo({top:0,behavior:'smooth'})" title="Вгору">↑</button>
@@ -565,5 +594,41 @@ function resetFilters() {
     document.getElementById('price-max').value = '';
     filterProducts();
 }
+
+document.addEventListener('DOMContentLoaded', function() {
+    var form = document.getElementById('home-newsletter-form');
+    if (!form) return;
+    form.addEventListener('submit', function(event) {
+        event.preventDefault();
+        var emailInput = document.getElementById('home-newsletter-email');
+        var status = document.getElementById('home-newsletter-status');
+        var button = form.querySelector('button[type="submit"]');
+        status.textContent = '';
+        button.disabled = true;
+        fetch('/api/subscribe', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({email: emailInput.value.trim(), source: 'homepage-newsletter'})
+        })
+        .then(function(response) {
+            if (!response.ok) throw new Error('Request failed');
+            return response.json();
+        })
+        .then(function(data) {
+            if (data.success || data.message) {
+                status.textContent = data.success ? 'Дякуємо за підписку.' : 'Ви вже підписані.';
+                form.reset();
+            } else {
+                status.textContent = 'Не вдалося оформити підписку.';
+            }
+        })
+        .catch(function() {
+            status.textContent = 'Не вдалося оформити підписку. Спробуйте ще раз.';
+        })
+        .finally(function() {
+            button.disabled = false;
+        });
+    });
+});
 </script>
 {% endblock %}
