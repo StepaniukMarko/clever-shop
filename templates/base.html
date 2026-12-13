@@ -74,7 +74,7 @@
         }
     }
     </script>
-    <meta name="theme-color" content="#10B981">
+    <meta name="theme-color" content="#F8F6F1">
     <link rel="icon" href="{{ url_for('static', filename='photo_2026-04-05_00-35-20.jpg') }}" type="image/jpeg">
     <link rel="shortcut icon" href="{{ url_for('static', filename='photo_2026-04-05_00-35-20.jpg') }}" type="image/jpeg">
     
@@ -88,49 +88,50 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="preload" href="{{ url_for('static', filename='style.css') }}?v=45" as="style" onload="this.onload=null;this.rel='stylesheet'">
-    <noscript><link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=45"></noscript>
+    <link rel="preload" href="{{ url_for('static', filename='style.css') }}?v=47" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=47"></noscript>
     
     <!-- Critical CSS inlined for fast first paint -->
     <style>
+        :root{--color-ink:#1C1B19;--color-graphite:#4C4943;--color-paper:#F7F5F0;--color-surface:#FFFEFB;--color-beige:#B7A187;--color-beige-deep:#7D684F;--color-border:#E8E1D7;--dark:var(--color-ink);--primary:var(--color-beige-deep);--font-display:'Georgia','Times New Roman',serif}
         /* Critical: Layout & Header */
         html,body{overflow-x:hidden!important}
         .hero,.section,.trust-section,.about-section,.cta-section{width:100vw!important;max-width:100vw!important;margin-left:calc(-50vw + 50%)!important;box-sizing:border-box!important;overflow:hidden!important}
         .section>*,.about-container>*{min-width:0!important}
         *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-        body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:#F9FAFB;color:#111827;line-height:1.6}
+        body{font-family:'Inter',system-ui,-apple-system,sans-serif;background:var(--color-paper);color:var(--dark);line-height:1.6}
         .container{max-width:1400px;margin:0 auto;padding:0 1rem}
-        header{background:#fff;position:sticky;top:0;z-index:100;border-bottom:1px solid rgba(0,0,0,0.06)}
+        header{background:rgba(255,254,251,.96);position:sticky;top:0;z-index:100;border-bottom:1px solid var(--color-border)}
         .navbar{display:flex;align-items:center;justify-content:space-between;max-width:1600px;margin:0 auto;padding:0.625rem clamp(1rem,3vw,3rem)}
-        .logo{display:flex;align-items:center;gap:0.75rem;text-decoration:none;color:#111827;font-weight:800;font-size:1.5rem}
+        .logo{display:flex;align-items:center;gap:0.75rem;text-decoration:none;color:var(--color-ink);font-weight:600;font-size:1rem}
         .logo img{height:44px;width:44px;border-radius:50%;object-fit:cover}
         .header-actions{display:flex;gap:0.625rem;align-items:center}
-        .header-btn{background:#F9FAFB;border:1px solid #E5E7EB;color:#4B5563;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none;position:relative}
-        .hamburger{display:none;background:none;border:none;color:#111827;cursor:pointer;padding:0.5rem}
-        .nav-links{display:flex;list-style:none;background:transparent;justify-content:center;gap:0;padding:0;margin:0;overflow-x:auto;border-top:1px solid #F3F4F6}
-        .nav-links li a{display:block;padding:0.625rem 1rem;color:#4B5563;text-decoration:none;font-size:0.85rem;font-weight:500;white-space:nowrap}
+        .header-btn{background:var(--color-paper);border:1px solid var(--color-border);color:var(--color-graphite);width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none;position:relative}
+        .hamburger{display:none;background:none;border:none;color:var(--color-ink);cursor:pointer;padding:0.5rem}
+        .nav-links{display:flex;list-style:none;background:transparent;justify-content:center;gap:0;padding:0;margin:0;overflow-x:auto;border-top:1px solid var(--color-border)}
+        .nav-links li a{display:block;padding:0.625rem 1rem;color:var(--color-graphite);text-decoration:none;font-size:0.85rem;font-weight:500;white-space:nowrap}
         /* Critical: Hero */
         .hero{position:relative;overflow:hidden;min-height:70vh;max-height:85vh;display:flex;align-items:center;justify-content:center}
         .hero-content{position:relative;z-index:2;max-width:800px;margin:0 auto}
-        .hero h1{font-size:clamp(2.2rem,5.5vw,3.8rem);font-weight:800;color:#fff;margin-bottom:1rem}
+        .hero h1{font-family:var(--font-display);font-size:clamp(2.2rem,5.5vw,3.8rem);font-weight:500;color:#fff;margin-bottom:1rem}
         /* Critical: Product grid first row */
         .product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:1.5rem}
         .product-card{background:transparent;border-radius:0;overflow:hidden;border:none;cursor:pointer}
-        .product-image-wrap{position:relative;aspect-ratio:3/4;overflow:hidden;background:#F5F5F3}
+        .product-image-wrap{position:relative;aspect-ratio:3/4;overflow:hidden;background:var(--color-paper)}
         .product-image-wrap img{width:100%;height:100%;object-fit:contain}
         .product-info{padding:0.75rem 0.25rem 0}
         .product-info h3{font-size:0.85rem;font-weight:400;margin-bottom:0.25rem}
-        .price{font-size:0.85rem;font-weight:600;color:#1A1A1A}
+        .price{font-size:0.85rem;font-weight:600;color:var(--color-ink)}
         /* Critical: Page loader */
-        .page-loader{position:fixed;inset:0;background:#fff;z-index:9999;display:flex;align-items:center;justify-content:center;transition:opacity 0.5s}
+        .page-loader{position:fixed;inset:0;background:var(--color-paper);z-index:9999;display:flex;align-items:center;justify-content:center;transition:opacity 0.5s}
         .page-loader.hidden{opacity:0;pointer-events:none}
-        .loader-spinner{width:40px;height:40px;border:3px solid #F3F4F6;border-top-color:#10B981;border-radius:50%;animation:spin 0.8s linear infinite}
+        .loader-spinner{width:40px;height:40px;border:3px solid var(--color-border);border-top-color:var(--color-beige-deep);border-radius:50%;animation:spin 0.8s linear infinite}
         @keyframes spin{to{transform:rotate(360deg)}}
         /* Critical: Section basics */
         .section{padding:5rem 2rem}
-        .section-light{background:#F9FAFB}
+        .section-light{background:var(--color-paper)}
         .section-header{text-align:center;margin-bottom:3rem}
-        .section-title{font-size:2.5rem;font-weight:800;margin-bottom:0.75rem}
+        .section-title{font-size:clamp(1.8rem,3.2vw,3rem);font-weight:500;margin-bottom:0.75rem}
         @media(max-width:768px){
             .hamburger{display:flex}
             .nav-links{display:none;flex-direction:column;position:absolute;top:100%;left:0;right:0;z-index:99}
@@ -138,6 +139,17 @@
             .hero{min-height:55vh;max-height:70vh}
             .hero h1{font-size:1.85rem}
             .product-grid{grid-template-columns:repeat(2,1fr);gap:0.5rem}
+        }
+        .site-header .nav-links{border-top-color:var(--color-border)}
+        .site-footer .logo span{display:inline}
+        @media(max-width:860px){
+            .site-header .hamburger{display:flex}
+            .site-header .nav-links{display:flex;flex-direction:column;position:absolute;top:100%;left:0;right:0;z-index:99;max-height:0;overflow:hidden;visibility:hidden;opacity:0;transform:translateY(-0.5rem);padding:0 1rem;border-top:1px solid transparent;transition:max-height .28s ease,opacity .2s ease,transform .2s ease,visibility .2s}
+            .site-header .nav-links.active{max-height:70vh;max-height:70dvh;overflow-y:auto;visibility:visible;opacity:1;transform:translateY(0);padding:0.75rem 1rem 1rem;border-top-color:var(--color-border)}
+            .site-header .logo span{display:block}
+        }
+        @media(max-width:768px){
+            .site-header .header-actions a[href="/account"],.site-header .header-actions a[href="/wishlist"]{display:none}
         }
     </style>
     
@@ -211,33 +223,35 @@
         <div class="loader-spinner"></div>
     </div>
 
-    <header>
-        <nav class="navbar">
-            <button class="hamburger" onclick="toggleMenu()" aria-label="Меню"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
+    <header class="site-header">
+        <nav class="navbar" aria-label="Шапка сайту">
+            <button type="button" class="hamburger" id="nav-toggle" onclick="toggleMenu()" aria-label="Відкрити меню" aria-controls="nav-menu" aria-expanded="false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></button>
             <a href="/" class="logo">
                 <img src="{{ url_for('static', filename='photo_2026-04-05_00-35-20.jpg') }}" alt="Clever">
                 <span>CLEVER</span>
             </a>
             <div class="header-actions">
-                <button onclick="toggleHeaderSearch()" class="header-btn" aria-label="Пошук"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+                <button type="button" id="header-search-toggle" onclick="toggleHeaderSearch()" class="header-btn" aria-label="Пошук" aria-expanded="false" aria-controls="header-search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
                 <a href="/account" class="header-btn" aria-label="Акаунт"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></a>
                 <a href="/wishlist" class="header-btn" aria-label="Список бажань"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg><span id="wish-count" class="header-badge" style="display:none;">0</span></a>
                 <a href="#" onclick="event.preventDefault();openCart()" class="header-btn" aria-label="Кошик"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg><span id="cart-count-top" class="header-badge" style="display:none;">0</span></a>
             </div>
         </nav>
-        <div id="header-search" style="display:none;">
-            <input type="text" id="header-search-input" placeholder="Пошук товарів..." autocomplete="off" oninput="headerSearch(this.value)">
+        <div id="header-search" role="search" aria-label="Пошук товарів" style="display:none;">
+            <input type="text" id="header-search-input" aria-label="Пошук товарів" placeholder="Пошук товарів..." autocomplete="off" oninput="headerSearch(this.value)">
             <div id="search-results"></div>
         </div>
-        <ul class="nav-links" id="nav-menu">
-            <li><a href="/">Головна</a></li>
-            <li><a href="/?gender=men#products" class="nav-men">Чоловікам</a></li>
-            <li><a href="/?gender=women#products" class="nav-women">Жінкам</a></li>
-            <li><a href="/brands">Бренди</a></li>
-            <li><a href="/about">Про нас</a></li>
-            <li><a href="/delivery">Доставка</a></li>
-            <li><a href="/contacts">Контакти</a></li>
-        </ul>
+        <nav class="site-navigation" aria-label="Основна навігація">
+            <ul class="nav-links" id="nav-menu">
+                <li><a href="/">Головна</a></li>
+                <li><a href="/?gender=men#products" class="nav-men">Чоловікам</a></li>
+                <li><a href="/?gender=women#products" class="nav-women">Жінкам</a></li>
+                <li><a href="/brands">Бренди</a></li>
+                <li><a href="/about">Про нас</a></li>
+                <li><a href="/delivery">Доставка</a></li>
+                <li><a href="/contacts">Контакти</a></li>
+            </ul>
+        </nav>
     </header>
 
     <main id="main-content" class="container">
@@ -245,7 +259,7 @@
     </main>
 
 
-    <footer>
+    <footer class="site-footer">
         <div class="footer-content">
             <div class="footer-brand">
                 <a href="/" class="logo" style="margin-bottom:1rem;">
@@ -407,12 +421,66 @@
         }, 3000);
         
         function toggleMenu() {
-            document.getElementById('nav-menu').classList.toggle('active');
+            var menu = document.getElementById('nav-menu');
+            var button = document.getElementById('nav-toggle');
+            if (!menu || !button) return;
+            var isOpen = !menu.classList.contains('active');
+            menu.classList.toggle('active', isOpen);
+            button.setAttribute('aria-expanded', String(isOpen));
+            button.setAttribute('aria-label', isOpen ? 'Закрити меню' : 'Відкрити меню');
         }
+
+        document.getElementById('nav-menu').addEventListener('click', function(event) {
+            if (event.target.closest('a')) {
+                document.getElementById('nav-menu').classList.remove('active');
+                document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
+                document.getElementById('nav-toggle').setAttribute('aria-label', 'Відкрити меню');
+            }
+        });
+
+        document.addEventListener('click', function(event) {
+            if (window.innerWidth <= 860 && !event.target.closest('.site-header')) {
+                document.getElementById('nav-menu').classList.remove('active');
+                document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
+                document.getElementById('nav-toggle').setAttribute('aria-label', 'Відкрити меню');
+            }
+        });
+
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'Escape') {
+                var menu = document.getElementById('nav-menu');
+                var menuButton = document.getElementById('nav-toggle');
+                var search = document.getElementById('header-search');
+                var searchButton = document.getElementById('header-search-toggle');
+                var menuWasOpen = menu && menu.classList.contains('active');
+                var searchWasOpen = search && search.style.display !== 'none';
+                if (menu) menu.classList.remove('active');
+                if (menuButton) {
+                    menuButton.setAttribute('aria-expanded', 'false');
+                    menuButton.setAttribute('aria-label', 'Відкрити меню');
+                }
+                if (searchWasOpen) {
+                    search.style.display = 'none';
+                    document.getElementById('search-results').style.display = 'none';
+                    if (searchButton) searchButton.setAttribute('aria-expanded', 'false');
+                }
+                if (searchWasOpen && searchButton) searchButton.focus();
+                else if (menuWasOpen && menuButton) menuButton.focus();
+            }
+        });
+
+        window.addEventListener('resize', function() {
+            if (window.innerWidth > 860) {
+                document.getElementById('nav-menu').classList.remove('active');
+                document.getElementById('nav-toggle').setAttribute('aria-expanded', 'false');
+                document.getElementById('nav-toggle').setAttribute('aria-label', 'Відкрити меню');
+            }
+        });
         
         function toggleHeaderSearch() {
             var s = document.getElementById('header-search');
             s.style.display = s.style.display === 'none' ? 'block' : 'none';
+            document.getElementById('header-search-toggle').setAttribute('aria-expanded', String(s.style.display === 'block'));
             if (s.style.display === 'block') {
                 document.getElementById('header-search-input').focus();
             }
@@ -450,7 +518,7 @@
                             (p.image_url ? '<img src="' + p.image_url + '" style="width:48px;height:48px;object-fit:contain;border-radius:8px;background:#F3F4F6;" alt="' + (p.name || '') + '">' : '<div style="width:48px;height:48px;background:#F3F4F6;border-radius:8px;display:flex;align-items:center;justify-content:center;">📷</div>') +
                             '<div><div style="font-weight:600;margin-bottom:2px;">' + p.name + '</div>' +
                             '<div style="font-size:0.8rem;color:#6B7280;margin-bottom:2px;">' + (p.brand || '') + '</div>' +
-                            '<div style="font-size:0.9rem;color:#10B981;font-weight:700;">' + p.price.toLocaleString() + ' грн</div></div></a>';
+                            '<div style="font-size:0.9rem;color:var(--color-beige-deep);font-weight:700;">' + p.price.toLocaleString() + ' грн</div></div></a>';
                         }).join('');
                     }
                     results.style.display = 'block';
