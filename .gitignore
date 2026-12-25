@@ -69,3 +69,8 @@ config.json
 *.tmp
 *.bak
 *.cache
+
+# local dev secrets
+.env
+.env.*
+!.env.example
