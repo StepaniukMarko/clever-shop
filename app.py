@@ -162,7 +162,17 @@ else:
     os.makedirs(instance_path, exist_ok=True)
     app.config['SQLALCHEMY_DATABASE_URI'] = f'sqlite:///{os.path.join(instance_path, "shop.db")}'
 
-SECRET_KEY = os.environ.get('SECRET_KEY', '51870c0f00da27c6dd6d867835679acab0d9dfce4ec416976cb34e66fa438dae')
+# APP_ENV: 'production' (default, fail-closed) | 'development' | 'testing'
+APP_ENV = os.environ.get('APP_ENV', 'production').strip().lower()
+SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY:
+    if APP_ENV in ('development', 'testing'):
+        import secrets as _secrets
+        SECRET_KEY = _secrets.token_hex(32)
+        print("WARNING: SECRET_KEY is not set; using a random per-process key (development only, sessions reset on restart).")
+    else:
+        raise RuntimeError("SECRET_KEY environment variable is required (APP_ENV=%s). "
+                           "Generate one with: python -c \"import secrets;print(secrets.token_hex(32))\"" % APP_ENV)
 app.config['SECRET_KEY'] = SECRET_KEY
 app.config['UPLOAD_FOLDER'] = os.path.join(os.path.abspath(os.path.dirname(__file__)), 'static', 'uploads')
 app.config['WTF_CSRF_ENABLED'] = csrf_available
@@ -695,6 +705,16 @@ def _notify_telegram(order_id, name, phone, total, items, delivery, payment_stat
         return
     chat_ids = [os.environ.get('TELEGRAM_CHAT_ID', '711331128')]
     
+    if isinstance(items, str):
+        try:
+            items = json.loads(items)
+        except Exception:
+            try:
+                import ast
+                items = ast.literal_eval(items)
+            except Exception:
+                items = []
+    items = [i for i in (items or []) if isinstance(i, dict)]
     items_text = "\n".join([f"  • {item.get('name', 'Товар')} (×{item.get('quantity', 1)}) - {item.get('price', 0) * item.get('quantity', 1)} грн" for item in items])
     
     # Визначаємо емодзі та текст статусу оплати
@@ -786,37 +806,105 @@ def quick_order():
 
     return jsonify({'success': True, 'order_id': order.id})
 
+MAX_LINE_QTY = 10
+
+
+def _normalize_ua_phone(raw):
+    """Accepts '+380 50 123 45 67', '0501234567', '380501234567'. Returns '+380XXXXXXXXX' or None."""
+    digits = re.sub(r'\D', '', str(raw or ''))
+    if len(digits) == 10 and digits.startswith('0'):
+        digits = '38' + digits
+    if len(digits) == 12 and digits.startswith('380'):
+        return '+' + digits
+    return None
+
+
+def _build_order_lines(raw_items):
+    """Builds order lines ONLY from the database. Client-sent prices/names/totals are ignored.
+    Returns (lines, error_message)."""
+    if not isinstance(raw_items, list) or not raw_items:
+        return None, 'Кошик порожній'
+    merged = {}
+    for it in raw_items:
+        if not isinstance(it, dict):
+            return None, 'Некоректна позиція кошика'
+        pid, qty = it.get('id'), it.get('quantity')
+        if isinstance(pid, bool) or isinstance(qty, bool):
+            return None, 'Некоректна позиція кошика'
+        try:
+            pid = int(pid) if isinstance(pid, (int, str)) else None
+            qty = qty if isinstance(qty, int) else (int(qty) if isinstance(qty, str) and qty.strip().isdigit() else None)
+        except (TypeError, ValueError):
+            pid = qty = None
+        if pid is None or qty is None:
+            return None, 'Некоректна позиція кошика'
+        size = str(it.get('size') or '').strip()[:20]
+        key = (pid, size)
+        merged[key] = merged.get(key, 0) + qty
+    if any(q < 1 or q > MAX_LINE_QTY for q in merged.values()):
+        return None, 'Некоректна кількість (1–%d)' % MAX_LINE_QTY
+    products = {p.id: p for p in Product.query.filter(Product.id.in_({k[0] for k in merged})).all()}
+    lines = []
+    for (pid, size), qty in merged.items():
+        product = products.get(pid)
+        if product is None:
+            return None, 'Товар не знайдено'
+        sizes = product.get_sizes_with_stock()
+        if sizes:
+            if size not in {s for s, in_stock in sizes if in_stock}:
+                return None, 'Розмір недоступний для «%s»' % product.name
+        else:
+            size = ''
+        lines.append({'id': product.id, 'name': product.name, 'sku': product.sku or '',
+                      'price': float(product.price), 'quantity': qty, 'size': size})
+    return lines, None
+
+
 @app.route('/checkout', methods=['GET', 'POST'])
 @limiter.limit("10 per minute")
 @csrf.exempt  # Exempt для API calls з JavaScript
 def checkout():
     if request.method == 'POST':
-        data = request.get_json()
-        
-        # Calculate total
-        total = data['total']
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Некоректний запит'}), 400
+
+        name = str(data.get('name') or '').strip()[:200]
+        phone = _normalize_ua_phone(data.get('phone'))
+        if not name:
+            return jsonify({'error': "Вкажіть ім'я"}), 400
+        if not phone:
+            return jsonify({'error': 'Вкажіть коректний номер телефону (+380XXXXXXXXX)'}), 400
+        email = str(data.get('email') or '').strip()[:200]
+        delivery = str(data.get('delivery') or '').strip()[:500]
+
+        # Позиції та ціни — лише з бази даних; total/price від клієнта ігноруються
+        lines, error = _build_order_lines(data.get('items'))
+        if error:
+            return jsonify({'error': error}), 400
+        total = round(sum(l['price'] * l['quantity'] for l in lines), 2)
         discount = 0
         promo_code = None
-        
-        # Apply promo code if provided
+
+        # Apply promo code if provided (на серверний підсумок)
         if data.get('promo_code'):
-            promo = PromoCode.query.filter_by(code=data['promo_code'].upper()).first()
+            promo = PromoCode.query.filter_by(code=str(data['promo_code']).strip().upper()).first()
             if promo:
                 is_valid, message = promo.is_valid(total)
                 if is_valid:
                     discount = promo.calculate_discount(total)
-                    total -= discount
+                    total = round(total - discount, 2)
                     promo_code = promo.code
                     promo.current_uses += 1
                 else:
                     return jsonify({'error': message}), 400
-        
+
         order = Order(
-            customer_name=data['name'],
-            customer_phone=data['phone'],
-            customer_email=data.get('email', ''),
-            delivery=data.get('delivery', ''),
-            items=str(data['items']),
+            customer_name=name,
+            customer_phone=phone,
+            customer_email=email,
+            delivery=delivery,
+            items=json.dumps(lines, ensure_ascii=False),
             total_price=total,
             status='нове'
         )
@@ -854,7 +942,7 @@ def checkout():
             })
         else:
             # Якщо не онлайн (не повинно статися, але на всяк випадок)
-            _notify_telegram(order.id, data["name"], data["phone"], total, str(data["items"]), data.get("delivery", ""), 'очікується')
+            _notify_telegram(order.id, name, phone, total, lines, delivery, 'очікується')
             return jsonify({
                 "success": True, 
                 "order_id": order.id,
@@ -989,20 +1077,19 @@ def upload_multiple():
 
 # === ADMIN ===
 @app.route('/admin/login', methods=['GET', 'POST'])
+@limiter.limit("5 per minute", methods=["POST"])
 @csrf.exempt
 def admin_login_page():
     if request.method == 'POST':
-        password = request.form.get('password')
+        password = request.form.get('password') or ''
         ADMIN_PASSWORD_HASH = os.environ.get('ADMIN_PASSWORD_HASH')
-        # Перевіряємо і хеш і прямий пароль
-        auth_ok = False
-        if ADMIN_PASSWORD_HASH:
-            try:
-                auth_ok = check_password_hash(ADMIN_PASSWORD_HASH, password)
-            except Exception:
-                pass
-        if not auth_ok:
-            auth_ok = (password == 'clever.admin.123')
+        # Вхід лише за хешем. Без ADMIN_PASSWORD_HASH адмін-панель недоступна (жодних резервних паролів у коді).
+        if not ADMIN_PASSWORD_HASH:
+            return render_template('admin_login.html', error='Вхід вимкнено: не налаштовано ADMIN_PASSWORD_HASH'), 503
+        try:
+            auth_ok = check_password_hash(ADMIN_PASSWORD_HASH, password)
+        except Exception:
+            auth_ok = False
         if auth_ok:
             session['admin'] = True
             return redirect(url_for('admin_dashboard'))
