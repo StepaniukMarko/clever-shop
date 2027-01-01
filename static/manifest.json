@@ -4,10 +4,13 @@
   "description": "Оригінальний брендовий одяг від світових брендів з доставкою по Україні",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#10B981",
+  "background_color": "#292929",
+  "theme_color": "#292929",
   "orientation": "portrait-primary",
-  "categories": ["shopping", "lifestyle"],
+  "categories": [
+    "shopping",
+    "lifestyle"
+  ],
   "lang": "uk",
   "icons": [
     {
@@ -28,7 +31,7 @@
       "name": "Каталог товарів",
       "short_name": "Каталог",
       "description": "Переглянути всі товари",
-      "url": "/#products",
+      "url": "/catalog",
       "icons": [
         {
           "src": "/static/photo_2026-04-05_00-35-20.jpg",

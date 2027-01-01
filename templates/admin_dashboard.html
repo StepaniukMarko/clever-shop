@@ -1,1176 +1,247 @@
-<!DOCTYPE html>
-<!-- Admin Dashboard v2 -->
-<html lang="uk">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Адмін панель - Clever</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=47">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css">
-</head>
-<body style="background:var(--gray-50);">
-    <style>.admin-section{display:none}.admin-section.active{display:block}</style>
-    <div class="admin-container">
-        <aside class="admin-sidebar">
-            <div class="admin-logo">
-                <img src="{{ url_for('static', filename='photo_2026-04-05_00-35-20.jpg') }}" alt="Clever">
-                <span>CLEVER</span>
-            </div>
-            <nav>
-                <ul class="admin-nav">
-                    <li><a href="#" class="active" onclick="showTab('dashboard', this); return false;">📊 Дашборд</a></li>
-                    <li><a href="#" onclick="showTab('orders', this); return false;">📦 Замовлення</a></li>
-                    <li><a href="#" onclick="showTab('products', this); return false;">🏷️ Товари</a></li>
-                    <li><a href="#" onclick="showTab('add-product', this); return false;">➕ Додати товар</a></li>
-                    <li><a href="#" onclick="showTab('import-products', this); return false;">📥 Імпорт товарів</a></li>
-                    <li><a href="#" onclick="showTab('photo-finder', this); return false;">📷 Фото товарів</a></li>
-                    <li><a href="#" onclick="showTab('promo-codes', this); return false;">🎁 Промокоди</a></li>
-                    <li style="margin-top:auto;padding-top:2rem;border-top:1px solid rgba(255,255,255,0.1);">
-                        <a href="/">🏠 На сайт</a>
-                    </li>
-                    <li><a href="/admin/logout">🚪 Вийти</a></li>
-                </ul>
-            </nav>
-        </aside>
-        
-        <main class="admin-main">
-            <!-- Dashboard -->
-            <div id="dashboard" class="admin-section active">
-                <div class="admin-header">
-                    <h1>📊 Дашборд</h1>
-                </div>
-                <div class="admin-stats">
-                    <div class="stat-card">
-                        <div class="stat-card-icon">📦</div>
-                        <h3>Замовлення</h3>
-                        <div class="stat-value">{{ orders|length }}</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-card-icon">🏷️</div>
-                        <h3>Товари</h3>
-                        <div class="stat-value">{{ products|length }}</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-card-icon">💰</div>
-                        <h3>Виручка</h3>
-                        <div class="stat-value">{{ "{:,.0f}".format(orders|sum(attribute='total_price')).replace(",", " ") }}</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-card-icon">⏳</div>
-                        <h3>Нові</h3>
-                        <div class="stat-value">{{ orders|selectattr('status', 'equalto', 'нове')|list|length }}</div>
-                    </div>
-                </div>
-                <div class="admin-table-container">
-                    <div class="admin-table-header">
-                        <h2>Останні замовлення</h2>
-                    </div>
-                    <table class="admin-table">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>Клієнт</th>
-                                <th>Сума</th>
-                                <th>Статус</th>
-                                <th>Дата</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for order in orders[:5] %}
-                            <tr>
-                                <td>{{ order.id }}</td>
-                                <td>{{ order.customer_name }}</td>
-                                <td><strong>{{ "{:,.0f}".format(order.total_price) }} грн</strong></td>
-                                <td><span class="order-status status-{{ order.status.replace(' ', '-') }}">{{ order.status }}</span></td>
-                                <td>{{ order.created_at.strftime('%d.%m.%Y') }}</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+{% extends "admin_base.html" %}
+{% block title %}Огляд{% endblock %}
+{% block head %}<link rel="stylesheet" href="/static/v3/vendor/cropper.min.css">{% endblock %}
+{% macro notice() %}<div class="variants-notice note" role="note"><strong>Увага:</strong> для товарів, які використовують варіанти, розмір, колір та залишки редагуються виключно через нову панель <a href="/admin/catalog/">Каталог</a>. Зміни полів «Розміри», «Залишок» і «Бренд» для таких товарів тут ігноруються.</div>{% endmacro %}
+{% macro money(n) %}{{ "{:,.0f}".format(n or 0).replace(",", " ") }} грн{% endmacro %}
+{% set PAY = {'paid':('Оплачено','ok'),'pending':('Не оплачено','wait'),'failed':('Не пройшла','bad'),'refunded':('Кошти повернено','bad'),'conflict':('Конфлікт','bad'),'expired':('Час вийшов','bad')} %}
+{% macro pay(o) %}{% set p = PAY.get(o.payment_status, (o.payment_status or '—','')) %}{% if o.payment_method == 'online' %}Картка онлайн<br><span class="tag {{ p[1] }}">{{ p[0] }}</span>{% elif o.payment_method == 'cod' %}При отриманні{% elif o.payment_status == 'paid' %}<span class="tag ok">Оплачено</span>{% else %}<span class="muted">не вказано</span>{% endif %}{% endmacro %}
+{% block content %}
+<section id="dashboard" class="admin-section active">
+  <h1>Огляд</h1>
+  <div class="sts">
+    <div><b>{{ orders|length }}</b>Замовлень усього</div>
+    <div class="ok"><b>{{ orders|selectattr('status','equalto','нове')|list|length }}</b>Нових</div>
+    <div><b>{{ money(orders|rejectattr('status','equalto','скасовано')|sum(attribute='total_price')) }}</b>Сума без скасованих</div>
+    <div class="ok"><b>{{ money(orders|selectattr('payment_status','equalto','paid')|rejectattr('status','equalto','скасовано')|sum(attribute='total_price')) }}</b>З них оплачено онлайн</div>
+    <div><b>{{ products|length }}</b>Товарів</div>
+    <div><b>{{ customers|length }}</b>Клієнтів з акаунтом</div>
+  </div>
+  {{ notice() }}
+  <div class="card"><h2>Останні замовлення</h2><div class="scroll"><table><thead><tr><th>№</th><th>Дата</th><th>Клієнт</th><th>Оплата</th><th>Статус</th><th class="n">Сума</th></tr></thead><tbody>
+  {% for o in orders[:8] %}<tr><td>{{ o.id }}</td><td>{{ o.created_at.strftime('%d.%m.%Y') }}</td><td>{{ o.customer_name }}</td><td>{{ pay(o) }}</td><td><span class="tag{{ ' wait' if o.status == 'нове' else ' ok' if o.status == 'доставлено' else ' off' if o.status == 'скасовано' }}">{{ o.status }}</span></td><td class="n">{{ money(o.total_price) }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Замовлень ще немає</td></tr>{% endfor %}</tbody></table></div></div>
+</section>
 
-            <!-- Orders -->
-            <div id="orders" class="admin-section">
-                <div class="admin-header">
-                    <h1>📦 Замовлення</h1>
-                </div>
-                <div class="admin-table-container">
-                    <table class="admin-table">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>Клієнт</th>
-                                <th>Телефон</th>
-                                <th>Доставка</th>
-                                <th>Сума</th>
-                                <th>Статус</th>
-                                <th>Дата</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for order in orders %}
-                            <tr>
-                                <td>{{ order.id }}</td>
-                                <td>{{ order.customer_name }}</td>
-                                <td>{{ order.customer_phone }}</td>
-                                <td>{{ order.delivery[:30] if order.delivery else '' }}</td>
-                                <td><strong>{{ "{:,.0f}".format(order.total_price) }} грн</strong></td>
-                                <td>
-                                    <select onchange="updateStatus({{ order.id }}, this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid #ddd;">
-                                        {% for s in ['нове','підтверджено','відправлено','доставлено','скасовано'] %}
-                                        <option value="{{ s }}" {% if order.status == s %}selected{% endif %}>{{ s }}</option>
-                                        {% endfor %}
-                                    </select>
-                                </td>
-                                <td>{{ order.created_at.strftime('%d.%m.%Y') }}</td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+<section id="orders" class="admin-section">
+  <h1>Замовлення</h1>
+  <div class="toolbar"><input type="search" id="oq" placeholder="Номер, ім’я, телефон або товар" aria-label="Пошук замовлень"><select id="ost" aria-label="Статус"><option value="">Усі статуси</option>{% for s in statuses %}<option>{{ s }}</option>{% endfor %}</select><span class="muted" id="ocnt"></span></div>
+  <div class="card scroll"><table><thead><tr><th>№ / дата</th><th>Клієнт</th><th>Товари</th><th>Доставка</th><th>Оплата</th><th class="n">Сума</th><th>Статус</th></tr></thead><tbody id="orows">
+  {% for o in orders %}<tr data-s="{{ o.status }}">
+    <td class="ord-id"><b>{{ o.id }}</b><br><span class="muted">{{ o.created_at.strftime('%d.%m.%Y %H:%M') }}</span></td>
+    <td><b>{{ o.customer_name }}</b><br><a href="tel:{{ o.customer_phone }}">{{ o.customer_phone }}</a>{% if o.customer_email %}<br><span class="muted">{{ o.customer_email }}</span>{% endif %}</td>
+    <td class="oi">{% for l in order_lines(o) %}<div>{{ l.name }}{% if l.color %} · {{ l.color }}{% endif %}{% if l.size %} · {{ l.size }}{% endif %} × {{ l.quantity }}</div>{% else %}—{% endfor %}</td>
+    <td class="oi">{{ o.delivery or '—' }}</td><td>{{ pay(o) }}{% if o.payment_note %}<br><span class="muted">{{ o.payment_note }}</span>{% endif %}</td><td class="n"><b>{{ money(o.total_price) }}</b></td>
+    <td><select data-was="{{ o.status }}" aria-label="Статус замовлення {{ o.id }}" onchange="updateStatus({{ o.id }}, this)">{% if o.status not in statuses %}<option selected>{{ o.status }}</option>{% endif %}{% for s in statuses %}<option{% if o.status == s %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">Замовлень ще немає</td></tr>{% endfor %}</tbody></table></div>
+</section>
 
-            <!-- Products -->
-            <div id="products" class="admin-section">
-                <div class="admin-header">
-                    <h1>🏷️ Товари</h1>
-                </div>
-                <div class="admin-table-container">
-                    <table class="admin-table">
-                        <thead>
-                            <tr>
-                                <th>Фото</th>
-                                <th>Назва</th>
-                                <th>Бренд</th>
-                                <th>Ціна</th>
-                                <th>Наявність</th>
-                                <th>Дії</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for product in products %}
-                            <tr>
-                                <td>
-                                    {% if product.image_url %}
-                                    <img src="{{ product.image_url }}" style="width:60px;height:60px;object-fit:cover;border-radius:8px;">
-                                    {% else %}
-                                    <div style="width:60px;height:60px;background:var(--gray-100);border-radius:8px;display:flex;align-items:center;justify-content:center;">📷</div>
-                                    {% endif %}
-                                </td>
-                                <td>
-                                    <strong>{{ product.name[:50] }}{% if product.name|length > 50 %}...{% endif %}</strong>
-                                    <br><small style="color:var(--gray-500);">{{ product.type }} · {{ product.gender }}</small>
-                                </td>
-                                <td>{{ product.brand }}</td>
-                                <td><strong>{{ "{:,.0f}".format(product.price) }} грн</strong></td>
-                                <td>
-                                    {% if product.stock > 0 %}
-                                    <span style="color:#10B981;font-weight:600;">{{ product.stock }} шт</span>
-                                    {% else %}
-                                    <span style="color:#ef4444;">Немає</span>
-                                    {% endif %}
-                                </td>
-                                <td>
-                                    <button onclick="editProduct({{ product.id }}, '{{ product.name | replace("'", "\\'") }}', {{ product.price }}, {{ product.stock }}, '{{ product.brand }}', '{{ product.sizes }}', '{{ product.gender }}', '{{ product.type }}', {{ product.category_id }})" class="btn btn-sm" style="background:#3B82F6;color:#fff;padding:0.4rem 0.8rem;border:none;border-radius:6px;cursor:pointer;margin-right:4px;">✏️</button>
-                                    <button onclick="deleteProduct({{ product.id }})" class="btn btn-sm" style="background:#ef4444;color:#fff;padding:0.4rem 0.8rem;border:none;border-radius:6px;cursor:pointer;">🗑️</button>
-                                </td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+<section id="customers" class="admin-section">
+  <h1>Клієнти</h1>
+  <div class="card"><h2>Акаунти ({{ customers|length }})</h2><div class="scroll"><table><thead><tr><th>Ім’я</th><th>Email</th><th>Телефон</th><th>Зареєстровано</th><th class="n">Замовлень</th></tr></thead><tbody>{% for u in customers %}<tr><td>{{ u.name or '—' }}</td><td>{{ u.email }}</td><td>{{ u.phone or '—' }}</td><td>{{ u.created_at.strftime('%d.%m.%Y') if u.created_at else '—' }}</td><td class="n">{{ orders|selectattr('customer_email','equalto',u.email)|list|length }}</td></tr>{% else %}<tr><td colspan="5" class="muted">Зареєстрованих клієнтів ще немає</td></tr>{% endfor %}</tbody></table></div></div>
+  <div class="card"><h2>Чекають на розмір ({{ waiting|length }})</h2><p class="why">Сайт лише записує запит. Повідомити клієнта має менеджер.</p><div class="scroll"><table><thead><tr><th>Товар</th><th>Розмір</th><th>Контакт</th><th>Дата</th></tr></thead><tbody>{% for n, p in waiting %}<tr><td><a href="/product/{{ p.slug or p.id }}">{{ p.name }}</a></td><td>{{ n.size }}</td><td>{{ n.contact_value }}</td><td>{{ n.created_at.strftime('%d.%m.%Y') }}</td></tr>{% else %}<tr><td colspan="4" class="muted">Запитів немає</td></tr>{% endfor %}</tbody></table></div></div>
+  <div class="card"><h2>Підписка на новини ({{ subscribers|length }})</h2><div class="scroll"><table><thead><tr><th>Email</th><th>Дата</th></tr></thead><tbody>{% for s in subscribers %}<tr><td>{{ s.email }}</td><td>{{ s.created_at.strftime('%d.%m.%Y') }}</td></tr>{% else %}<tr><td colspan="2" class="muted">Підписників немає</td></tr>{% endfor %}</tbody></table></div></div>
+</section>
 
-            <!-- Add Product -->
-            <div id="add-product" class="admin-section">
-                <div class="admin-form">
-                    <h3>➕ Додати новий товар</h3>
-                    
-                    <!-- URL Parser -->
-                    <div class="form-group" style="background: #f0fdf4; padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem; border: 2px solid #10B981;">
-                        <label style="color: #10B981; font-weight: 700;">🔗 Парсити з URL (Zalando, About You, ASOS...)</label>
-                        <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
-                            <input type="text" id="parse-url" placeholder="Вставте посилання на товар..." style="flex: 1;">
-                            <button type="button" onclick="parseUrl()" class="btn btn-primary" id="parse-btn">🔍 Парсити</button>
-                        </div>
-                        <div id="parse-status" style="margin-top: 0.5rem; font-size: 0.9rem;"></div>
-                    </div>
-                    
-                    <!-- Image Preview -->
-                    <div id="images-preview" style="display: none; margin-bottom: 1.5rem;">
-                        <label>📷 Фотки товару (клікни щоб видалити)</label>
-                        <div id="images-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; margin-top: 0.5rem;"></div>
-                    </div>
-                    
-                    <!-- Manual image add -->
-                    <div class="form-group" style="margin-bottom:1.5rem;">
-                        <label>🖼️ Додати фото вручну (URL або завантажити)</label>
-                        <div style="display:flex;gap:0.5rem;margin-top:0.5rem;">
-                            <input type="text" id="manual-img-url" placeholder="https://... або вставте посилання на фото" style="flex:1;">
-                            <button type="button" onclick="addManualImage()" class="btn btn-secondary">+ Додати</button>
-                        </div>
-                        <div style="margin-top:0.5rem;">
-                            <label style="display:inline-block;cursor:pointer;background:var(--gray-100);padding:0.5rem 1rem;border-radius:var(--radius);font-size:0.9rem;border:1px dashed var(--gray-300);">
-                                📁 Завантажити з комп'ютера
-                                <input type="file" id="manual-img-file" accept="image/*" multiple style="display:none;" onchange="uploadLocalImages(this)">
-                            </label>
-                            <span style="font-size:0.8rem;color:var(--gray-500);margin-left:0.5rem;">до 8 фото</span>
-                        </div>
-                    </div>
-                    
-                    <form id="product-form">
-                        <input type="hidden" name="image_urls" id="image-urls-input">
-                        <div class="form-group">
-                            <label>Назва *</label>
-                            <input type="text" name="name" id="product-name" required>
-                        </div>
-                        <div class="form-group">
-                            <label>Бренд</label>
-                            <select name="brand" id="product-brand">
-                                <option value="">-- Виберіть бренд --</option>
-                                <option value="Massimo Dutti">Massimo Dutti</option>
-                                <option value="Calvin Klein">Calvin Klein</option>
-                                <option value="Tommy Hilfiger">Tommy Hilfiger</option>
-                                <option value="Polo Ralph Lauren">Polo Ralph Lauren</option>
-                                <option value="Karl Lagerfeld">Karl Lagerfeld</option>
-                                <option value="Premiata">Premiata</option>
-                                <option value="Armani Exchange">Armani Exchange</option>
-                                <option value="Boss">Boss</option>
-                                <option value="Levi's">Levi's</option>
-                                <option value="Diesel">Diesel</option>
-                                <option value="Lacoste">Lacoste</option>
-                                <option value="Mango">Mango</option>
-                                <option value="Victoria's Secret">Victoria's Secret</option>
-                                <option value="Michael Kors">Michael Kors</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Ціна (грн) *</label>
-                            <input type="number" name="price" id="product-price" required>
-                        </div>
-                        <div class="form-group">
-                            <label>Категорія</label>
-                            <select name="category_id">
-                                {% for cat in categories %}
-                                <option value="{{ cat.id }}">{{ cat.name }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Стать</label>
-                            <select name="gender" id="product-gender" onchange="updateDefaultSizes()">
-                                <option value="унісекс">Унісекс</option>
-                                <option value="чоловічий">Чоловічий</option>
-                                <option value="жіночий">Жіночий</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Тип одягу</label>
-                            <select name="type" id="product-type" onchange="updateDefaultSizes()">
-                                <option value="інше">Інше</option>
-                                <option value="футболка">Футболка</option>
-                                <option value="сорочка">Сорочка</option>
-                                <option value="джинси">Джинси</option>
-                                <option value="куртка">Куртка</option>
-                                <option value="светр">Светр</option>
-                                <option value="штани">Штани</option>
-                                <option value="кросівки">Кросівки</option>
-                                <option value="сукня">Сукня</option>
-                                <option value="аксесуари">Аксесуари</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Розміри та наявність</label>
-                            <div id="sizes-builder" style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.5rem;"></div>
-                            <input type="hidden" name="sizes" id="product-sizes" value="XS,S,M,L,XL,XXL">
-                            <p style="font-size:0.8rem;color:var(--gray-500);margin-top:0.25rem;">Зелений = є в наявності, сірий = немає. Клікніть щоб змінити.</p>
-                        </div>
-                        <div class="form-group">
-                            <label>Кількість в наявності</label>
-                            <input type="number" name="stock" id="product-stock" value="10" min="0">
-                        </div>
-                        <div class="form-group">
-                            <label>Опис</label>
-                            <textarea name="description" id="product-description" rows="3" placeholder="Опис товару..."></textarea>
-                        </div>
-                        <button type="submit" class="btn btn-primary" style="width:100%;padding:1rem;font-size:1.1rem;">✅ Додати товар</button>
-                    </form>
-                </div>
-            </div>
+<section id="products" class="admin-section">
+  <h1>Список товарів</h1>
+  {{ notice() }}
+  <div class="toolbar"><input type="search" id="pq" placeholder="Назва, бренд або номер" aria-label="Пошук товарів"><span class="muted" id="pcnt"></span><a class="btn o" href="/admin/catalog/#products">Відкрити в каталозі</a></div>
+  <div class="card scroll"><table><thead><tr><th>Фото</th><th>Назва</th><th>Бренд</th><th class="n">Ціна</th><th>Залишок</th><th></th></tr></thead><tbody id="prows">
+  {% for p in products %}<tr>
+    <td>{% if p.image_url %}<img class="pic" src="{{ p.image_url }}" alt="" loading="lazy">{% else %}<span class="pic" title="Фото немає"></span>{% endif %}</td>
+    <td><b>{{ p.name }}</b><br><span class="muted">№{{ p.id }} · {{ p.type }} · {{ p.gender }}</span></td><td>{{ p.brand or '—' }}</td><td class="n">{{ money(p.price) }}</td>
+    <td>{% if p.managed %}<span class="tag ok">за варіантами</span>{% elif p.stock and p.stock > 0 %}{{ p.stock }} шт{% else %}<span class="tag bad">немає</span>{% endif %}</td>
+    <td><button type="button" class="o s" data-edit='{{ {"id":p.id,"name":p.name,"price":p.price,"stock":p.stock or 0,"brand":p.brand or "","sizes":p.sizes or "","gender":p.gender or "унісекс","type":p.type or "інше","managed":p.managed}|tojson }}'>Змінити</button> <button type="button" class="d s" onclick="deleteProduct({{ p.id }})">Видалити</button></td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Товарів ще немає</td></tr>{% endfor %}</tbody></table></div>
+</section>
 
-            <!-- Import Products -->
-            <div id="import-products" class="admin-section">
-                <div class="admin-form">
-                    <h3>📥 Масовий імпорт товарів</h3>
-                    <p style="color:var(--gray-600);margin-bottom:1.5rem;">Завантажте Excel або CSV файл для масового додавання або оновлення товарів</p>
+<section id="add-product" class="admin-section">
+  <h1>Додати товар за посиланням</h1>
+  {{ notice() }}
+  <div class="card" style="max-width:860px">
+    <div class="fld"><label for="parse-url">Посилання на товар (Zalando, About You, ASOS…)</label><div class="toolbar"><input type="search" id="parse-url" placeholder="https://"><button type="button" onclick="parseUrl()" class="o" id="parse-btn">Заповнити з посилання</button></div><div id="parse-status" role="status"></div></div>
+    <div id="images-preview" hidden><label>Фото товару. Перше буде головним</label><div id="images-grid" class="pg4"></div></div>
+    <div class="fld"><label for="manual-img-url">Додати фото</label><div class="toolbar"><input type="search" id="manual-img-url" placeholder="Посилання на фото"><button type="button" onclick="addManualImage()" class="o">Додати</button></div><input type="file" id="manual-img-file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Завантажити фото з комп’ютера" onchange="uploadLocalImages(this)"><p class="why">JPEG, PNG або WebP, до 8 фото.</p></div>
+    <form id="product-form"><input type="hidden" name="image_urls" id="image-urls-input">
+      <div class="fld"><label for="product-name">Назва *</label><input name="name" id="product-name" required maxlength="200"></div>
+      <div class="grid"><div><label for="product-brand">Бренд</label><input name="brand" id="product-brand" list="brands" maxlength="100"><datalist id="brands">{% for b in brand_names %}<option value="{{ b }}">{% endfor %}</datalist></div>
+      <div><label for="product-price">Ціна, грн *</label><input type="number" name="price" id="product-price" min="1" step="0.01" required></div>
+      <div><label for="pcat">Категорія</label><select name="category_id" id="pcat">{% for c in categories if not c.parent_id %}<optgroup label="{{ c.name }}"><option value="{{ c.id }}">{{ c.name }} (загалом)</option>{% for s in categories if s.parent_id == c.id %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</optgroup>{% endfor %}</select></div>
+      <div><label for="product-gender">Стать</label><select name="gender" id="product-gender" onchange="updateDefaultSizes()"><option value="унісекс">Унісекс</option><option value="чоловічий">Чоловічий</option><option value="жіночий">Жіночий</option></select></div>
+      <div><label for="product-type">Тип</label><select name="type" id="product-type" onchange="updateDefaultSizes()">{% for t in types %}<option value="{{ t }}">{{ t|capitalize }}</option>{% endfor %}</select></div>
+      <div><label for="product-stock">Загальний залишок</label><input type="number" name="stock" id="product-stock" value="0" min="0"></div></div>
+      <div class="fld" style="margin-top:14px"><label>Розміри. Натисніть, щоб увімкнути або вимкнути наявність</label><div id="sizes-builder" class="sz"></div><input type="hidden" name="sizes" id="product-sizes" value=""></div>
+      <div class="fld"><label for="product-description">Опис</label><textarea name="description" id="product-description"></textarea></div>
+      <button type="submit" class="p">Додати товар</button><p class="why">Щоб вести залишки за кожним розміром і кольором, після додавання створіть варіанти в розділі «Каталог».</p>
+    </form></div>
+</section>
 
-                    <div style="background:var(--primary-50,#ECFDF5);padding:1.25rem;border-radius:12px;margin-bottom:1.5rem;border:2px solid var(--primary-100,#D1FAE5);">
-                        <h4 style="margin-bottom:0.5rem;color:var(--primary-dark,#059669);">📋 Крок 1: Завантажте шаблон</h4>
-                        <p style="font-size:0.9rem;color:var(--gray-600);margin-bottom:0.75rem;">Шаблон містить правильні заголовки, приклад та випадаючі списки для зручного заповнення</p>
-                        <a href="/api/import/template" class="btn btn-primary" style="text-decoration:none;display:inline-block;">⬇️ Завантажити шаблон Excel</a>
-                    </div>
+<section id="import-products" class="admin-section">
+  <h1>Імпорт Excel / CSV</h1>
+  <div class="card"><h2>1. Шаблон</h2><p>У шаблоні є правильні заголовки, приклад і списки для заповнення.</p><a href="/api/import/template" class="btn o" download>Завантажити шаблон Excel</a></div>
+  <div class="card"><h2>2. Ваш файл</h2><input type="file" id="import-file-input" accept=".xlsx,.csv" aria-label="Файл з товарами" onchange="handleImportFile(this)"> <span id="import-file-name" class="muted"></span>
+    <div class="actions"><button type="button" onclick="previewImport()" class="o" id="preview-btn" hidden>Переглянути перед імпортом</button></div></div>
+  <div id="import-preview-container" class="card" hidden><h2 id="import-preview-title">Перегляд</h2><p id="import-preview-count" class="muted"></p><div class="scroll"><table><thead><tr id="import-preview-thead"></tr></thead><tbody id="import-preview-tbody"></tbody></table></div><div id="import-preview-errors" style="margin-top:12px"></div></div>
+  <div id="import-execute-section" hidden><div class="note">Товари з однаковою назвою буде <strong>оновлено</strong>, нові буде <strong>створено</strong>.</div><button type="button" onclick="executeImport()" class="p" id="execute-btn">Імпортувати</button></div>
+  <div id="import-report" class="card" hidden style="margin-top:16px"><h2>Звіт імпорту</h2><div id="import-report-summary" class="sts"></div><div id="import-report-details" class="scroll" style="max-height:340px;overflow:auto"></div></div>
+</section>
 
-                    <div style="background:var(--gray-50,#F9FAFB);padding:1.25rem;border-radius:12px;margin-bottom:1.5rem;border:2px dashed var(--gray-300,#D1D5DB);">
-                        <h4 style="margin-bottom:0.5rem;">📁 Крок 2: Завантажте заповнений файл</h4>
-                        <p style="font-size:0.9rem;color:var(--gray-500);margin-bottom:1rem;">Підтримуються формати: .xlsx, .csv</p>
-                        <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;">
-                            <label style="cursor:pointer;background:var(--white,#fff);border:2px solid var(--gray-300,#D1D5DB);padding:0.75rem 1.5rem;border-radius:8px;font-weight:600;transition:all 0.2s;">
-                                📂 Обрати файл
-                                <input type="file" id="import-file-input" accept=".xlsx,.csv" style="display:none;" onchange="handleImportFile(this)">
-                            </label>
-                            <span id="import-file-name" style="color:var(--gray-500);font-size:0.9rem;">Файл не обрано</span>
-                        </div>
-                    </div>
+<section id="photo-finder" class="admin-section">
+  <h1>Пошук фото для товарів</h1>
+  <div class="sts"><div><b id="ps-total">—</b>Товарів</div><div class="ok"><b id="ps-with">—</b>З фото</div><div><b id="ps-without">—</b>Без фото</div></div>
+  <div class="note">Перевіряйте, що маєте право використовувати знайдене фото і що на ньому саме цей товар.</div>
+  <div class="toolbar"><button type="button" onclick="startPhotoSearch()" class="p" id="pf-start-btn">Знайти фото для наступного товару</button><button type="button" onclick="loadPhotoStats()" class="o">Оновити лічильники</button></div>
+  <div id="pf-product" class="card" hidden><h2 id="pf-name"></h2><p class="muted"><span id="pf-brand"></span> · артикул <span id="pf-sku"></span> · <span id="pf-original"></span></p><p class="muted" id="pf-remaining"></p><div id="pf-results" class="pfr"></div>
+    <div class="toolbar"><input type="search" id="pf-manual-url" placeholder="Або посилання на фото" aria-label="Посилання на фото"><button type="button" onclick="setManualPhoto()" class="o">Зберегти</button><button type="button" onclick="skipPhoto()" class="o">Пропустити товар</button></div></div>
+  <div id="pf-log" role="log"></div>
+</section>
 
-                    <div style="margin-bottom:1.5rem;">
-                        <button onclick="previewImport()" class="btn btn-secondary" id="preview-btn" style="display:none;">👁️ Попередній перегляд</button>
-                    </div>
+<section id="promo-codes" class="admin-section">
+  <h1>Промокоди</h1>
+  <div class="card"><h2>Новий промокод</h2><form id="promo-form" onsubmit="createPromo(event)"><div class="grid">
+    <div><label for="pc1">Код *</label><input id="pc1" name="code" required maxlength="50" pattern="[A-Za-zА-Яа-яІіЇїЄєҐґ0-9_\-]+" style="text-transform:uppercase"></div>
+    <div><label for="pc2">Тип знижки</label><select id="pc2" name="discount_type"><option value="percent">Відсоток</option><option value="fixed">Сума, грн</option></select></div>
+    <div><label for="pc3">Розмір знижки *</label><input id="pc3" type="number" name="discount_value" required min="0.01" step="0.01"></div>
+    <div><label for="pc4">Мінімальна сума, грн</label><input id="pc4" type="number" name="min_order_amount" value="0" min="0" step="0.01"></div>
+    <div><label for="pc5">Ліміт використань (0 — без ліміту)</label><input id="pc5" type="number" name="max_uses" value="0" min="0"></div>
+    <div><label for="pc6">Діє до</label><input id="pc6" type="date" name="valid_until"></div></div><div class="actions"><button type="submit" class="p">Створити промокод</button></div></form></div>
+  <div class="card scroll"><h2>Усі промокоди</h2><table><thead><tr><th>Код</th><th>Знижка</th><th>Використано</th><th>Діє до</th><th>Стан</th><th></th></tr></thead><tbody id="promo-list"></tbody></table></div>
+</section>
 
-                    <div id="import-preview-container" style="display:none;margin-bottom:1.5rem;">
-                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
-                            <h4 id="import-preview-title">Попередній перегляд</h4>
-                            <span id="import-preview-count" style="font-size:0.85rem;color:var(--gray-500);"></span>
-                        </div>
-                        <div style="overflow-x:auto;border:1px solid var(--gray-200);border-radius:8px;">
-                            <table class="admin-table" style="font-size:0.85rem;">
-                                <thead><tr id="import-preview-thead"></tr></thead>
-                                <tbody id="import-preview-tbody"></tbody>
-                            </table>
-                        </div>
-                        <div id="import-preview-errors" style="margin-top:0.75rem;"></div>
-                    </div>
+<dialog id="edit-modal" aria-labelledby="emt"><h2 id="emt">Змінити товар</h2><form onsubmit="submitEditProduct(event)"><input type="hidden" id="edit-id">
+  <div class="note" id="edit-managed" hidden>Товар ведеться за варіантами: розміри, залишок і бренд змінюйте в <a href="/admin/catalog/">каталозі</a>.</div>
+  <div class="fld"><label for="edit-name">Назва</label><input id="edit-name" required maxlength="200"></div>
+  <div class="grid"><div><label for="edit-price">Ціна, грн</label><input type="number" id="edit-price" required min="1" step="0.01"></div><div><label for="edit-stock">Загальний залишок</label><input type="number" id="edit-stock" min="0"></div>
+  <div><label for="edit-brand">Бренд</label><input id="edit-brand" list="brands"></div><div><label for="edit-gender">Стать</label><select id="edit-gender"><option value="унісекс">Унісекс</option><option value="чоловічий">Чоловічий</option><option value="жіночий">Жіночий</option></select></div>
+  <div><label for="edit-type">Тип</label><select id="edit-type">{% for t in types %}<option value="{{ t }}">{{ t|capitalize }}</option>{% endfor %}</select></div></div>
+  <div class="fld" style="margin-top:12px"><label for="edit-sizes">Розміри</label><input id="edit-sizes" placeholder="XS:1,S:1,M:0"><p class="why">розмір:1 — є, розмір:0 — немає</p></div>
+  <div class="actions"><button type="button" class="o" onclick="closeEditModal()">Скасувати</button><button type="submit" class="p" id="edit-submit-btn">Зберегти</button></div></form></dialog>
 
-                    <div id="import-execute-section" style="display:none;margin-bottom:1.5rem;">
-                        <div style="background:#FEF3C7;padding:1rem;border-radius:8px;margin-bottom:1rem;border:1px solid #FDE68A;">
-                            <p style="margin:0;font-size:0.9rem;color:#92400E;">⚠️ Товари з однаковою назвою будуть <strong>оновлені</strong>. Нові товари будуть <strong>створені</strong>.</p>
-                        </div>
-                        <button onclick="executeImport()" class="btn btn-primary" id="execute-btn" style="font-size:1rem;padding:0.75rem 2rem;">🚀 Імпортувати товари</button>
-                    </div>
+<dialog id="cropper-modal" class="w" aria-labelledby="cmt"><h2 id="cmt">Обрізати фото</h2>
+  <div class="toolbar">{% for t, w, h in (('Вільно','NaN','NaN'),('3:4',3,4),('1:1',1,1),('4:3',4,3),('16:9',16,9)) %}<button type="button" class="crop-ratio-btn o s" onclick="setCropRatio({{ w }},{{ h }},this)">{{ t }}</button>{% endfor %}<button type="button" class="o s" onclick="rotateCrop(-90)">Повернути ліворуч</button><button type="button" class="o s" onclick="rotateCrop(90)">Повернути праворуч</button></div>
+  <div class="crp"><img id="cropper-image" alt=""></div>
+  <div class="actions"><button type="button" class="o" onclick="closeCropper()">Скасувати</button><button type="button" class="p" id="crop-ok" onclick="applyCrop()">Застосувати</button></div></dialog>
+{% endblock %}
+{% block scripts %}
+<script src="/static/v3/vendor/cropper.min.js"></script>
+<script>
+const el = id => document.getElementById(id), CSRF = document.querySelector('meta[name=csrf-token]').content;
+/* Everything that comes from the database, a shop page or a search API is escaped before it becomes markup */
+function escapeHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+const webUrl = u => /^(https?:\/\/|\/(?!\/))/.test(String(u||'')) ? String(u) : '';
+let tt; function toast(m,err){const t=el('toast');t.textContent=m;t.className='on'+(err?' err':'');clearTimeout(tt);tt=setTimeout(()=>t.className='',err?7000:3000)}
+async function api(url,method,body){
+  const o={method:method||'GET',headers:{'X-CSRFToken':CSRF}};
+  if(body instanceof FormData)o.body=body;else if(body!==undefined){o.headers['Content-Type']='application/json';o.body=JSON.stringify(body)}
+  let r;try{r=await fetch(url,o)}catch(e){throw new Error('Немає зв’язку із сервером')}
+  const j=await r.json().catch(()=>({}));
+  if(r.status===401){location.href='/admin/login';throw new Error('Сесія закінчилась. Увійдіть знову.')}
+  if(!r.ok||j.error)throw new Error(j.error||('Помилка '+r.status));
+  return j}
+async function busy(btn,label,fn){const was=btn.textContent;btn.disabled=true;btn.textContent=label;try{return await fn()}catch(e){toast(e.message,true)}finally{btn.disabled=false;btn.textContent=was}}
 
-                    <div id="import-report" style="display:none;margin-top:1.5rem;">
-                        <h4 style="margin-bottom:0.75rem;">📊 Звіт імпорту</h4>
-                        <div id="import-report-summary" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:0.75rem;margin-bottom:1rem;"></div>
-                        <div id="import-report-details" style="max-height:300px;overflow-y:auto;border:1px solid var(--gray-200);border-radius:8px;"></div>
-                    </div>
-                </div>
-            </div>
+/* ---------- sections (address #orders etc. can be bookmarked) ---------- */
+function showTab(tab){const s=el(tab);if(!s||!s.classList.contains('admin-section'))return;document.querySelectorAll('.admin-section').forEach(x=>x.classList.toggle('active',x===s));if(tab==='promo-codes')loadPromoCodes();if(tab==='photo-finder')loadPhotoStats();scrollTo(0,0)}
+addEventListener('hashchange',()=>showTab(location.hash.slice(1)||'dashboard'));
+function filterRows(rows,cnt,test){let n=0;const all=[...el(rows).querySelectorAll('tr')];all.forEach(r=>{const ok=test(r);r.hidden=!ok;n+=ok});el(cnt).textContent=n+' з '+all.length}
+const fo=()=>{const q=el('oq').value.trim().toLowerCase(),s=el('ost').value;filterRows('orows','ocnt',r=>(!s||r.dataset.s===s)&&(!q||r.textContent.toLowerCase().includes(q)))};
+const fp=()=>{const q=el('pq').value.trim().toLowerCase();filterRows('prows','pcnt',r=>!q||r.textContent.toLowerCase().includes(q))};
+el('oq').oninput=el('ost').onchange=fo;el('pq').oninput=fp;
 
-            <!-- Photo Finder -->
-            <div id="photo-finder" class="admin-section">
-                <div class="admin-form">
-                    <h3>📷 Пошук фото для товарів</h3>
-                    <div id="photo-stats" style="display:flex;gap:1rem;margin-bottom:1.5rem;flex-wrap:wrap;">
-                        <div style="padding:1rem;background:var(--gray-100);border-radius:8px;flex:1;text-align:center;">
-                            <div style="font-size:1.5rem;font-weight:700;" id="ps-total">—</div>
-                            <div style="font-size:0.8rem;color:var(--gray-500);">Всього товарів</div>
-                        </div>
-                        <div style="padding:1rem;background:#ECFDF5;border-radius:8px;flex:1;text-align:center;">
-                            <div style="font-size:1.5rem;font-weight:700;color:#059669;" id="ps-with">—</div>
-                            <div style="font-size:0.8rem;color:var(--gray-500);">З фото</div>
-                        </div>
-                        <div style="padding:1rem;background:#FEF2F2;border-radius:8px;flex:1;text-align:center;">
-                            <div style="font-size:1.5rem;font-weight:700;color:#DC2626;" id="ps-without">—</div>
-                            <div style="font-size:0.8rem;color:var(--gray-500);">Без фото</div>
-                        </div>
-                    </div>
-                    <div style="margin-bottom:1.5rem;">
-                        <button onclick="loadPhotoStats()" class="btn btn-secondary" style="margin-right:0.5rem;">Оновити статистику</button>
-                        <button onclick="startPhotoSearch()" class="btn btn-primary" id="pf-start-btn">Знайти фото (наступний товар)</button>
-                    </div>
-                    <div id="pf-product" style="display:none;padding:1.5rem;background:var(--white);border:2px solid var(--gray-200);border-radius:12px;">
-                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
-                            <div>
-                                <h4 id="pf-name" style="margin-bottom:0.25rem;"></h4>
-                                <div style="font-size:0.8rem;color:var(--gray-500);">
-                                    <span id="pf-brand"></span> · SKU: <span id="pf-sku"></span>
-                                </div>
-                                <div style="font-size:0.75rem;color:var(--gray-400);margin-top:0.25rem;" id="pf-original"></div>
-                            </div>
-                            <div style="font-size:0.85rem;color:var(--gray-500);" id="pf-remaining"></div>
-                        </div>
-                        <div id="pf-results" style="display:grid;grid-template-columns:repeat(5,1fr);gap:0.5rem;margin-bottom:1rem;"></div>
-                        <div style="display:flex;gap:0.5rem;">
-                            <button onclick="skipPhoto()" class="btn btn-secondary" style="flex:1;">Пропустити</button>
-                            <button onclick="startPhotoSearch()" class="btn btn-primary" style="flex:1;">Наступний</button>
-                        </div>
-                        <div style="margin-top:1rem;display:flex;gap:0.5rem;">
-                            <input type="text" id="pf-manual-url" placeholder="Або вставте URL фото вручну..." style="flex:1;padding:0.6rem;border:1px solid var(--gray-200);border-radius:6px;font-size:0.85rem;">
-                            <button onclick="setManualPhoto()" class="btn btn-secondary">Зберегти</button>
-                        </div>
-                    </div>
-                    <div id="pf-log" style="margin-top:1rem;max-height:200px;overflow-y:auto;font-size:0.8rem;color:var(--gray-500);"></div>
-                </div>
-            </div>
+/* ---------- orders ---------- */
+async function updateStatus(id,sel){
+  const was=sel.dataset.was;
+  if(sel.value==='скасовано'&&!confirm('Скасувати замовлення №'+id+'? Товар повернеться в залишок.')){sel.value=was;return}
+  sel.disabled=true;
+  try{const r=await api('/api/orders/'+id+'/status','POST',{status:sel.value});sel.dataset.was=sel.value;sel.closest('tr').dataset.s=sel.value;toast('Замовлення №'+id+': '+sel.value);
+    if(r.refund_required)alert('Замовлення №'+id+' було оплачене онлайн. Поверніть кошти клієнту в кабінеті LiqPay: сайт не робить цього автоматично.')}
+  catch(e){sel.value=was;toast(e.message,true)}finally{sel.disabled=false}}
 
-            <!-- Promo Codes -->
-            <div id="promo-codes" class="admin-section">
-                <div class="admin-form">
-                    <h3>🎁 Управління промокодами</h3>
-                    <div class="form-section">
-                        <h4>Створити новий промокод</h4>
-                        <form id="promo-form" onsubmit="createPromo(event)">
-                            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:1rem;">
-                                <div class="form-group">
-                                    <label>Код промокоду *</label>
-                                    <input type="text" name="code" required placeholder="SUMMER2026" style="text-transform:uppercase;">
-                                </div>
-                                <div class="form-group">
-                                    <label>Тип знижки *</label>
-                                    <select name="discount_type" class="filter-select" style="width:100%;">
-                                        <option value="percent">Відсоток (%)</option>
-                                        <option value="fixed">Фіксована сума (грн)</option>
-                                    </select>
-                                </div>
-                                <div class="form-group">
-                                    <label>Розмір знижки *</label>
-                                    <input type="number" name="discount_value" required placeholder="10" step="0.01">
-                                </div>
-                                <div class="form-group">
-                                    <label>Мін. сума замовлення (грн)</label>
-                                    <input type="number" name="min_order_amount" value="0" step="0.01">
-                                </div>
-                                <div class="form-group">
-                                    <label>Макс. використань (0 = необмежено)</label>
-                                    <input type="number" name="max_uses" value="0">
-                                </div>
-                                <div class="form-group">
-                                    <label>Дійсний до</label>
-                                    <input type="date" name="valid_until">
-                                </div>
-                            </div>
-                            <button type="submit" class="btn btn-primary" style="margin-top:1rem;">✓ Створити промокод</button>
-                        </form>
-                    </div>
-                    <div class="form-section" style="margin-top:2rem;">
-                        <h4>Активні промокоди</h4>
-                        <div id="promo-list" style="margin-top:1rem;">
-                            <p style="text-align:center;color:var(--gray-500);">Завантаження...</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </main>
-    </div>
+/* ---------- products ---------- */
+async function deleteProduct(id){if(!confirm('Видалити товар №'+id+'?'))return;try{await api('/api/products/'+id,'DELETE');location.reload()}catch(e){toast(e.message,true)}}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-edit]');if(b)editProduct(JSON.parse(b.dataset.edit))});
+function editProduct(p){
+  for(const k of ['id','name','price','stock','brand','sizes'])el('edit-'+k).value=p[k];
+  for(const k of ['gender','type']){const s=el('edit-'+k);if(![...s.options].some(o=>o.value===p[k]))s.add(new Option(p[k],p[k]));s.value=p[k]}
+  for(const k of ['stock','brand','sizes'])el('edit-'+k).disabled=p.managed;
+  el('edit-managed').hidden=!p.managed;el('edit-modal').showModal()}
+function closeEditModal(){el('edit-modal').close()}
+function submitEditProduct(e){e.preventDefault();busy(el('edit-submit-btn'),'Збереження…',async()=>{
+  await api('/api/products/'+el('edit-id').value,'PUT',{name:el('edit-name').value,price:parseFloat(el('edit-price').value),stock:parseInt(el('edit-stock').value)||0,brand:el('edit-brand').value,sizes:el('edit-sizes').value,gender:el('edit-gender').value,type:el('edit-type').value});location.reload()})}
 
-    <!-- Edit Product Modal -->
-    <div id="edit-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;align-items:center;justify-content:center;">
-        <div style="background:white;border-radius:16px;padding:2rem;width:90%;max-width:520px;max-height:90vh;overflow-y:auto;box-shadow:0 25px 50px rgba(0,0,0,0.3);">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1.5rem;">
-                <h3 style="margin:0;font-size:1.25rem;font-weight:700;">✏️ Редагувати товар</h3>
-                <button onclick="closeEditModal()" style="background:none;border:none;font-size:1.75rem;cursor:pointer;color:#6B7280;line-height:1;">&times;</button>
-            </div>
-            <form onsubmit="submitEditProduct(event)">
-                <input type="hidden" id="edit-id">
-                <div style="margin-bottom:1rem;">
-                    <label style="display:block;font-weight:600;margin-bottom:0.4rem;font-size:0.9rem;">Назва</label>
-                    <input type="text" id="edit-name" required style="width:100%;padding:0.75rem;border:2px solid #E5E7EB;border-radius:8px;font-size:0.95rem;box-sizing:border-box;">
-                </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;">
-                    <div>
-                        <label style="display:block;font-weight:600;margin-bottom:0.4rem;font-size:0.9rem;">Ціна (грн)</label>
-                        <input type="number" id="edit-price" required min="0" step="0.01" style="width:100%;padding:0.75rem;border:2px solid #E5E7EB;border-radius:8px;font-size:0.95rem;box-sizing:border-box;">
-                    </div>
-                    <div>
-                        <label style="display:block;font-weight:600;margin-bottom:0.4rem;font-size:0.9rem;">Кількість</label>
-                        <input type="number" id="edit-stock" required min="0" style="width:100%;padding:0.75rem;border:2px solid #E5E7EB;border-radius:8px;font-size:0.95rem;box-sizing:border-box;">
-                    </div>
-                </div>
-                <div style="margin-bottom:1rem;">
-                    <label style="display:block;font-weight:600;margin-bottom:0.4rem;font-size:0.9rem;">Бренд</label>
-                    <input type="text" id="edit-brand" style="width:100%;padding:0.75rem;border:2px solid #E5E7EB;border-radius:8px;font-size:0.95rem;box-sizing:border-box;">
-                </div>
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;">
-                    <div>
-                        <label style="display:block;font-weight:600;margin-bottom:0.4rem;font-size:0.9rem;">Стать</label>
-                        <select id="edit-gender" style="width:100%;padding:0.75rem;border:2px solid #E5E7EB;border-radius:8px;font-size:0.95rem;box-sizing:border-box;">
-                            <option value="унісекс">Унісекс</option>
-                            <option value="чоловічий">Чоловічий</option>
-                            <option value="жіночий">Жіночий</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label style="display:block;font-weight:600;margin-bottom:0.4rem;font-size:0.9rem;">Тип</label>
-                        <select id="edit-type" style="width:100%;padding:0.75rem;border:2px solid #E5E7EB;border-radius:8px;font-size:0.95rem;box-sizing:border-box;">
-                            <option value="футболка">Футболка</option>
-                            <option value="сорочка">Сорочка</option>
-                            <option value="джинси">Джинси</option>
-                            <option value="штани">Штани</option>
-                            <option value="куртка">Куртка</option>
-                            <option value="кросівки">Кросівки</option>
-                            <option value="аксесуар">Аксесуар</option>
-                            <option value="інше">Інше</option>
-                        </select>
-                    </div>
-                </div>
-                <div style="margin-bottom:1.5rem;">
-                    <label style="display:block;font-weight:600;margin-bottom:0.4rem;font-size:0.9rem;">Розміри</label>
-                    <input type="text" id="edit-sizes" placeholder="XS:1,S:1,M:1,L:0" style="width:100%;padding:0.75rem;border:2px solid #E5E7EB;border-radius:8px;font-size:0.95rem;box-sizing:border-box;">
-                    <small style="color:#6B7280;font-size:0.8rem;">Формат: розмір:1 (є) або розмір:0 (немає)</small>
-                </div>
-                <div style="display:flex;gap:1rem;">
-                    <button type="button" onclick="closeEditModal()" style="flex:1;padding:0.875rem;border:2px solid #E5E7EB;border-radius:8px;background:white;font-size:0.95rem;cursor:pointer;font-weight:600;">Скасувати</button>
-                    <button type="submit" id="edit-submit-btn" style="flex:1;padding:0.875rem;border:none;border-radius:8px;background:#10B981;color:white;font-size:0.95rem;cursor:pointer;font-weight:600;">✓ Зберегти</button>
-                </div>
-            </form>
-        </div>
-    </div>
+/* ---------- add product: photos and sizes ---------- */
+let parsedImages=[];
+function updateDefaultSizes(){const t=el('product-type').value,g=el('product-gender').value;let s='XS,S,M,L,XL,XXL';
+  if(t==='кросівки')s=g==='жіночий'?'36,37,38,39,40,41':g==='чоловічий'?'40,41,42,43,44,45,46':'36,37,38,39,40,41,42,43,44,45,46';else if(t==='джинси'||t==='штани')s='28,29,30,31,32,33,34,36,38';else if(t==='аксесуари')s='';
+  renderSizesBuilder(s)}
+function renderSizesBuilder(data){const items=data.split(',').map(x=>x.trim()).filter(Boolean).map(size=>({size,on:false})),box=el('sizes-builder');
+  (function draw(){box.textContent='';items.forEach(i=>{const b=document.createElement('button');b.type='button';b.textContent=i.size;b.className=i.on?'on':'';b.setAttribute('aria-pressed',i.on);b.onclick=()=>{i.on=!i.on;draw()};box.appendChild(b)});el('product-sizes').value=items.map(i=>i.size+':'+(i.on?1:0)).join(',')})()}
+function renderImages(){el('images-preview').hidden=!parsedImages.length;
+  el('images-grid').innerHTML=parsedImages.map((u,i)=>`<figure><img src="${escapeHtml(webUrl(u))}" alt="Фото ${i+1}"><figcaption>${i?'Фото '+(i+1):'Головне'}</figcaption><div><button type="button" class="o" onclick="openCropper(${i})">Обрізати</button><button type="button" class="d" onclick="removeImage(${i})">Прибрати</button></div></figure>`).join('');
+  el('image-urls-input').value=JSON.stringify(parsedImages)}
+function removeImage(i){parsedImages.splice(i,1);renderImages()}
+function addManualImage(){const u=el('manual-img-url').value.trim();if(!/^https?:\/\//.test(u))return toast('Посилання має починатися з http:// або https://',true);parsedImages.push(u);renderImages();el('manual-img-url').value=''}
+el('manual-img-url').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addManualImage()}});
+async function uploadLocalImages(input){const f=new FormData();[...input.files].forEach(x=>f.append('images',x));if(!input.files.length)return;input.value='';try{const d=await api('/api/upload-multiple','POST',f);parsedImages=parsedImages.concat(d.urls||[]);renderImages()}catch(e){toast(e.message,true)}}
+function parseUrl(){const url=el('parse-url').value.trim(),st=el('parse-status');if(!url)return toast('Вставте посилання на товар',true);
+  busy(el('parse-btn'),'Завантаження…',async()=>{st.textContent='';const d=await api('/api/parse-url','POST',{url});
+    if(d.name)el('product-name').value=d.name;if(d.description)el('product-description').value=d.description;if(d.brand)el('product-brand').value=d.brand;if(d.price>0)el('product-price').value=Math.round(d.price);
+    const n=(d.name||'').toLowerCase(),has=(...a)=>a.some(x=>n.includes(x)),ty=el('product-type');
+    if(has('жін','woman','women'))el('product-gender').value='жіночий';else if(has('чол','man','men'))el('product-gender').value='чоловічий';
+    const t=has('t-shirt','футбол')?'футболка':has('shirt','сорочк')?'сорочка':has('jeans','джинс')?'джинси':has('jacket','куртк')?'куртка':has('sweater','светр','hoodie')?'светр':has('pants','штан','trousers')?'штани':has('sneaker','кросівк','shoe')?'кросівки':has('dress','сукн')?'сукня':'';if(t)ty.value=t;
+    const im=d.images||[];if(d.image_url&&!im.includes(d.image_url))im.unshift(d.image_url);parsedImages=im.slice(0,8);renderImages();updateDefaultSizes();
+    st.textContent='Заповнено. Фото: '+parsedImages.length+'. Перевірте ціну та валюту перед збереженням.'})}
+el('product-form').onsubmit=function(e){e.preventDefault();const d=Object.fromEntries(new FormData(this));d.price=parseFloat(d.price);d.stock=parseInt(d.stock)||0;d.category_id=parseInt(d.category_id)||1;delete d.image_urls;if(parsedImages.length)d.image_urls=parsedImages;
+  busy(this.querySelector('button[type=submit]'),'Додаємо…',async()=>{const r=await api('/api/products','POST',d);if(!r.id)throw new Error('Сервер не підтвердив збереження');location.href='/admin/catalog/#products'})};
 
-    <!-- Cropper Modal -->
-    <div id="cropper-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:99999; align-items:center; justify-content:center;">
-        <div style="background:#1f2937; border-radius:16px; padding:1.5rem; max-width:700px; width:95%; max-height:90vh; display:flex; flex-direction:column; gap:1rem;">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-                <h3 style="color:#fff; margin:0;">✂️ Обрізати фото</h3>
-                <button onclick="closeCropper()" style="background:#ef4444; color:#fff; border:none; border-radius:8px; padding:0.5rem 1rem; cursor:pointer; font-size:1rem;">✕ Закрити</button>
-            </div>
-            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
-                <button onclick="setCropRatio(NaN)" class="crop-ratio-btn active-ratio" style="background:#10B981; color:#fff; border:none; border-radius:8px; padding:0.4rem 0.8rem; cursor:pointer; font-size:0.85rem;">✂️ Вільно</button>
-                <button onclick="setCropRatio(1,1)" class="crop-ratio-btn" style="background:#374151; color:#fff; border:none; border-radius:8px; padding:0.4rem 0.8rem; cursor:pointer; font-size:0.85rem;">1:1</button>
-                <button onclick="setCropRatio(4,3)" class="crop-ratio-btn" style="background:#374151; color:#fff; border:none; border-radius:8px; padding:0.4rem 0.8rem; cursor:pointer; font-size:0.85rem;">4:3</button>
-                <button onclick="setCropRatio(3,4)" class="crop-ratio-btn" style="background:#374151; color:#fff; border:none; border-radius:8px; padding:0.4rem 0.8rem; cursor:pointer; font-size:0.85rem;">3:4</button>
-                <button onclick="setCropRatio(16,9)" class="crop-ratio-btn" style="background:#374151; color:#fff; border:none; border-radius:8px; padding:0.4rem 0.8rem; cursor:pointer; font-size:0.85rem;">16:9</button>
-            </div>
-            <div style="overflow:auto; max-height:50vh; background:#111; border-radius:8px;">
-                <img id="cropper-image" style="max-width:100%; display:block;">
-            </div>
-            <div style="display:flex; gap:0.75rem; justify-content:flex-end;">
-                <button onclick="rotateCrop(-90)" style="background:#374151; color:#fff; border:none; border-radius:8px; padding:0.5rem 1rem; cursor:pointer;">↺ Повернути</button>
-                <button onclick="rotateCrop(90)" style="background:#374151; color:#fff; border:none; border-radius:8px; padding:0.5rem 1rem; cursor:pointer;">↻ Повернути</button>
-                <button onclick="applyCrop()" style="background:#10B981; color:#fff; border:none; border-radius:8px; padding:0.5rem 1.5rem; cursor:pointer; font-weight:700; font-size:1rem;">✅ Застосувати</button>
-            </div>
-        </div>
-    </div>
+/* ---------- photo crop ---------- */
+let crop=null,cropIndex=-1;
+function openCropper(i){cropIndex=i;const im=el('cropper-image');if(crop){crop.destroy();crop=null}el('cropper-modal').showModal();document.querySelectorAll('.crop-ratio-btn').forEach((b,k)=>b.classList.toggle('on',!k));
+  const start=src=>{im.onload=()=>{crop=new Cropper(im,{aspectRatio:NaN,viewMode:1,autoCropArea:.9,background:false})};im.onerror=()=>{closeCropper();toast('Не вдалося відкрити фото',true)};im.src=src};
+  const u=parsedImages[i];
+  /* a photo from another site cannot be read by the canvas: save a copy on our server first (SSRF-safe endpoint) */
+  if(/^https?:/.test(u)&&new URL(u).origin!==location.origin)api('/api/proxy-image','POST',{url:u}).then(d=>{parsedImages[i]=d.url;renderImages();start(d.url)}).catch(e=>{closeCropper();toast(e.message,true)});else start(u)}
+function closeCropper(){if(crop){crop.destroy();crop=null}el('cropper-modal').close()}
+function setCropRatio(w,h,b){if(crop)crop.setAspectRatio(w/h);document.querySelectorAll('.crop-ratio-btn').forEach(x=>x.classList.toggle('on',x===b))}
+function rotateCrop(d){if(crop)crop.rotate(d)}
+function applyCrop(){if(!crop)return;busy(el('crop-ok'),'Збереження…',async()=>{const c=crop.getCroppedCanvas({maxWidth:1600,maxHeight:1600,imageSmoothingQuality:'high',fillColor:'#fff'}),blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.9));if(!blob)throw new Error('Не вдалося обрізати фото');
+  const f=new FormData();f.append('images',blob,'crop.jpg');const d=await api('/api/upload-multiple','POST',f);if(d.urls&&d.urls[0]){parsedImages[cropIndex]=d.urls[0];renderImages();closeCropper()}})}
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.js"></script>
+/* ---------- import ---------- */
+let importFile=null;
+function handleImportFile(i){importFile=i.files[0]||null;el('import-file-name').textContent=importFile?(importFile.size/1024).toFixed(1)+' КБ':'';el('preview-btn').hidden=!importFile;for(const x of ['import-preview-container','import-execute-section','import-report'])el(x).hidden=true}
+const fileForm=()=>{const f=new FormData();f.append('file',importFile);return f};
+function previewImport(){if(!importFile)return;busy(el('preview-btn'),'Зчитування…',async()=>{const d=await api('/api/import/preview','POST',fileForm());el('import-preview-container').hidden=false;
+  el('import-preview-count').textContent='Знайдено товарів: '+d.total+(d.total>50?' (показано перші 50)':'');
+  el('import-preview-thead').innerHTML=['Рядок','Назва','У файлі','Бренд','Ціна','Категорія','Розміри','Кількість'].map(t=>'<th>'+t+'</th>').join('');
+  el('import-preview-tbody').innerHTML=d.rows.map((r,i)=>`<tr><td>${escapeHtml(r.row_num||i+2)}</td><td><b>${escapeHtml(r.normalized_name||r.name)}</b></td><td class="muted">${escapeHtml(String(r.name||'').slice(0,40))}</td><td>${escapeHtml(r.brand)}</td><td>${escapeHtml(r.price||0)} грн</td><td>${escapeHtml(r.category||'—')}</td><td>${escapeHtml(r.sizes)}</td><td>${escapeHtml(r.stock||0)}</td></tr>`).join('');
+  el('import-preview-errors').innerHTML=d.errors&&d.errors.length?'<div class="note err"><b>Попередження: '+d.errors.length+'</b><ul>'+d.errors.map(x=>'<li>'+escapeHtml(x)+'</li>').join('')+'</ul></div>':'<div class="note ok">Помилок не знайдено</div>';
+  el('import-execute-section').hidden=!d.total})}
+function executeImport(){if(!importFile)return;busy(el('execute-btn'),'Імпорт…',async()=>{const d=await api('/api/import/execute','POST',fileForm()),r=d.report||{},N={created:'Створено',updated:'Оновлено',error:'Помилка',skipped:'Пропущено'};el('import-execute-section').hidden=true;el('import-report').hidden=false;
+  el('import-report-summary').innerHTML=`<div class="ok"><b>${+r.created||0}</b>Створено</div><div><b>${+r.updated||0}</b>Оновлено</div><div><b>${+r.errors||0}</b>Помилок</div>`;
+  el('import-report-details').innerHTML='<table><thead><tr><th>Рядок</th><th>Назва</th><th>Дія</th><th>Деталі</th></tr></thead><tbody>'+(r.details||[]).map(x=>`<tr><td>${escapeHtml(x.row)}</td><td>${escapeHtml(x.name)}</td><td>${escapeHtml(N[x.action]||x.action)}</td><td class="muted">${escapeHtml(x.message)}</td></tr>`).join('')+'</tbody></table>'})}
 
-    <script>
-    // ============================================================
-    // TAB SWITCHING
-    // ============================================================
-    function showTab(tab, clickedEl) {
-        document.querySelectorAll('.admin-section').forEach(function(s) { s.classList.remove('active'); });
-        document.querySelectorAll('.admin-nav a').forEach(function(a) { a.classList.remove('active'); });
-        var section = document.getElementById(tab);
-        if (section) section.classList.add('active');
-        if (clickedEl) clickedEl.classList.add('active');
-    }
+/* ---------- photo finder ---------- */
+const pfSkipIds=[];let pfCurrentProductId=null;
+function loadPhotoStats(){api('/api/import/photo-stats').then(d=>{el('ps-total').textContent=d.total||0;el('ps-with').textContent=d.with_photo||0;el('ps-without').textContent=d.without_photo||0}).catch(()=>{})}
+function pfLog(m){const d=document.createElement('div');d.textContent=new Date().toLocaleTimeString('uk-UA')+' · '+m;el('pf-log').prepend(d)}
+function startPhotoSearch(){return busy(el('pf-start-btn'),'Пошук…',async()=>{const d=await api('/api/import/photo-search','POST',{skip_ids:pfSkipIds});
+  if(d.done){el('pf-product').hidden=true;pfLog('Усі товари переглянуто');return}
+  pfCurrentProductId=d.product_id;el('pf-product').hidden=false;for(const [k,v] of [['name',d.name],['brand',d.brand],['sku',d.sku||'—'],['original',d.original_name]])el('pf-'+k).textContent=v||'';el('pf-remaining').textContent='Залишилося товарів: '+(d.remaining||0);
+  const g=el('pf-results'),l=d.results||[];g.textContent='';
+  if(l[0]&&l[0].url)l.filter(r=>webUrl(r.url)).forEach(r=>{const b=document.createElement('button'),i=new Image(),s=document.createElement('span');b.type='button';i.src=webUrl(r.thumbnail)||r.url;i.alt='Варіант фото';i.onerror=()=>b.remove();s.textContent=r.source||'';b.append(i,s);b.onclick=()=>pfSelect(r.url);g.appendChild(b)});
+  else if(l[0]&&l[0].search_url)l.forEach(r=>{if(!/^https:/.test(r.search_url))return;const a=document.createElement('a');a.href=r.search_url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Шукати в Google';g.appendChild(a)});else g.textContent='Нічого не знайдено';
+  pfLog('Пошук: '+(d.name||''))})}
+async function pfSelect(url){if(!pfCurrentProductId||!url)return;try{await api('/api/import/set-photo','POST',{product_id:pfCurrentProductId,image_url:url});pfLog('Фото збережено для товару №'+pfCurrentProductId);loadPhotoStats();startPhotoSearch()}catch(e){pfLog('Помилка: '+e.message)}}
+function skipPhoto(){if(pfCurrentProductId)pfSkipIds.push(pfCurrentProductId);startPhotoSearch()}
+function setManualPhoto(){const u=el('pf-manual-url').value.trim();if(u){pfSelect(u);el('pf-manual-url').value=''}}
 
-    // ============================================================
-    // ORDER STATUS
-    // ============================================================
-    function updateStatus(orderId, status) {
-        fetch('/api/orders/' + orderId + '/status', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: status })
-        });
-    }
+/* ---------- promo codes ---------- */
+async function loadPromoCodes(){const l=el('promo-list');try{const a=await api('/api/promo/list');
+  l.innerHTML=a.map(p=>`<tr><td><b>${escapeHtml(p.code)}</b></td><td>${escapeHtml(p.discount_value)}${p.discount_type==='percent'?'%':' грн'}</td><td>${escapeHtml(p.current_uses)}${p.max_uses>0?' / '+escapeHtml(p.max_uses):''}</td><td>${escapeHtml(p.valid_until||'без строку')}</td><td><span class="tag ${p.active?'ok':'off'}">${p.active?'діє':'вимкнено'}</span></td><td><button type="button" class="o s" data-promo="${+p.id}" data-on="${p.active?0:1}">${p.active?'Вимкнути':'Увімкнути'}</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">Промокодів ще немає</td></tr>'}catch(e){l.innerHTML='<tr><td colspan="6" class="muted">Не вдалося завантажити</td></tr>'}}
+el('promo-list').addEventListener('click',async e=>{const b=e.target.closest('[data-promo]');if(!b)return;try{await api('/api/promo/'+b.dataset.promo+'/active','POST',{active:b.dataset.on==='1'});await loadPromoCodes()}catch(x){toast(x.message,true)}});
+function createPromo(e){e.preventDefault();const f=e.target;busy(f.querySelector('button'),'Створення…',async()=>{await api('/api/promo/create','POST',{code:f.code.value.trim().toUpperCase(),discount_type:f.discount_type.value,discount_value:parseFloat(f.discount_value.value),min_order_amount:parseFloat(f.min_order_amount.value)||0,max_uses:parseInt(f.max_uses.value)||0,valid_until:f.valid_until.value||null});toast('Промокод створено');f.reset();await loadPromoCodes()})}
 
-    // ============================================================
-    // DELETE PRODUCT
-    // ============================================================
-    function deleteProduct(id) {
-        if (confirm('Видалити товар?')) {
-            fetch('/api/products/' + id, {
-                method: 'DELETE',
-                headers: { 'Content-Type': 'application/json' }
-            })
-            .then(function(r) { return r.json(); })
-            .then(function(data) {
-                if (data.success) {
-                    location.reload();
-                } else if (data.error === 'Unauthorized') {
-                    alert('Сесія закінчилась. Увійдіть знову.');
-                    window.location.href = '/admin/login';
-                } else {
-                    alert('Помилка: ' + (data.error || 'невідома'));
-                }
-            })
-            .catch(function(err) { alert('Помилка: ' + err.message); });
-        }
-    }
-
-    // ============================================================
-    // EDIT PRODUCT MODAL
-    // ============================================================
-    function editProduct(id, name, price, stock, brand, sizes, gender, type, categoryId) {
-        document.getElementById('edit-id').value = id;
-        document.getElementById('edit-name').value = name;
-        document.getElementById('edit-price').value = price;
-        document.getElementById('edit-stock').value = stock;
-        document.getElementById('edit-brand').value = brand;
-        document.getElementById('edit-sizes').value = sizes;
-        document.getElementById('edit-gender').value = gender;
-        document.getElementById('edit-type').value = type;
-        document.getElementById('edit-modal').style.display = 'flex';
-        var btn = document.getElementById('edit-submit-btn');
-        if (btn) { btn.disabled = false; btn.textContent = '✓ Зберегти'; }
-    }
-
-    function closeEditModal() {
-        document.getElementById('edit-modal').style.display = 'none';
-    }
-
-    function submitEditProduct(e) {
-        e.preventDefault();
-        var id = document.getElementById('edit-id').value;
-        var btn = document.getElementById('edit-submit-btn');
-        btn.disabled = true;
-        btn.textContent = '⏳ Збереження...';
-        var data = {
-            name: document.getElementById('edit-name').value,
-            price: parseFloat(document.getElementById('edit-price').value),
-            stock: parseInt(document.getElementById('edit-stock').value) || 0,
-            brand: document.getElementById('edit-brand').value,
-            sizes: document.getElementById('edit-sizes').value,
-            gender: document.getElementById('edit-gender').value,
-            type: document.getElementById('edit-type').value
-        };
-        fetch('/api/products/' + id, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(d) {
-            if (d.success) {
-                closeEditModal();
-                location.reload();
-            } else if (d.error === 'Unauthorized') {
-                alert('Сесія закінчилась. Увійдіть знову.');
-                window.location.href = '/admin/login';
-            } else {
-                alert('Помилка: ' + (d.error || 'невідома'));
-                btn.disabled = false;
-                btn.textContent = '✓ Зберегти';
-            }
-        })
-        .catch(function(err) {
-            alert('Помилка: ' + err.message);
-            btn.disabled = false;
-            btn.textContent = '✓ Зберегти';
-        });
-    }
-
-    document.getElementById('edit-modal').addEventListener('click', function(e) {
-        if (e.target === this) closeEditModal();
-    });
-
-    // ============================================================
-    // ADD PRODUCT - Images & Sizes
-    // ============================================================
-    var parsedImages = [];
-
-    function updateDefaultSizes() {
-        var type = document.getElementById('product-type').value;
-        var gender = document.getElementById('product-gender').value;
-        var sizes;
-        if (type === 'кросівки') {
-            if (gender === 'жіночий') sizes = '36,37,38,39,40,41';
-            else if (gender === 'чоловічий') sizes = '40,41,42,43,44,45,46';
-            else sizes = '36,37,38,39,40,41,42,43,44,45,46';
-        } else if (type === 'джинси' || type === 'штани') {
-            sizes = '28,29,30,31,32,33,34,36,38';
-        } else {
-            sizes = 'XS,S,M,L,XL,XXL';
-        }
-        var sizesWithStock = sizes.split(',').map(function(s) { return s + ':1'; }).join(',');
-        renderSizesBuilder(sizesWithStock);
-    }
-
-    function renderSizesBuilder(sizesData) {
-        var builder = document.getElementById('sizes-builder');
-        var hidden = document.getElementById('product-sizes');
-        if (!builder) return;
-
-        var items = sizesData.split(',').map(function(s) {
-            s = s.trim();
-            if (s.indexOf(':') !== -1) {
-                var parts = s.split(':');
-                return { size: parts[0].trim(), inStock: parts[1].trim() === '1' };
-            }
-            return { size: s, inStock: true };
-        }).filter(function(i) { return i.size; });
-
-        function updateHidden() {
-            hidden.value = items.map(function(i) { return i.size + ':' + (i.inStock ? '1' : '0'); }).join(',');
-        }
-
-        function render() {
-            builder.innerHTML = '';
-            items.forEach(function(item, idx) {
-                var btn = document.createElement('button');
-                btn.type = 'button';
-                btn.textContent = item.size;
-                btn.style.cssText = 'padding:0.5rem 1rem;border-radius:8px;border:2px solid;font-weight:600;cursor:pointer;font-size:0.9rem;transition:all 0.2s;' +
-                    (item.inStock
-                        ? 'background:#d1fae5;border-color:#10b981;color:#065f46;'
-                        : 'background:#f3f4f6;border-color:#d1d5db;color:#9ca3af;text-decoration:line-through;');
-                btn.title = item.inStock ? 'В наявності (клік = немає)' : 'Немає (клік = є)';
-                btn.onclick = function() {
-                    items[idx].inStock = !items[idx].inStock;
-                    updateHidden();
-                    render();
-                };
-                builder.appendChild(btn);
-            });
-            updateHidden();
-        }
-        render();
-    }
-
-    function renderImages() {
-        var grid = document.getElementById('images-grid');
-        var preview = document.getElementById('images-preview');
-        if (parsedImages.length === 0) {
-            preview.style.display = 'none';
-            return;
-        }
-        preview.style.display = 'block';
-        grid.innerHTML = parsedImages.map(function(img, i) {
-            return '<div style="position:relative;">' +
-                '<img src="' + img + '" style="width:100%;height:100px;object-fit:cover;border-radius:8px;border:2px solid ' + (i === 0 ? '#10B981' : '#ddd') + ';" onerror="this.style.opacity=0.3">' +
-                '<span onclick="removeImage(' + i + ')" style="position:absolute;top:2px;right:2px;background:#ef4444;color:white;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:13px;cursor:pointer;z-index:2;line-height:1;">&times;</span>' +
-                '<span onclick="proxyAndCrop(' + i + ')" style="position:absolute;bottom:2px;right:2px;background:#3b82f6;color:white;border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;z-index:2;">✂️</span>' +
-                (i === 0 ? '<span style="position:absolute;bottom:2px;left:2px;background:#10B981;color:white;padding:2px 6px;border-radius:4px;font-size:10px;pointer-events:none;">Головна</span>' : '') +
-                '</div>';
-        }).join('');
-        document.getElementById('image-urls-input').value = JSON.stringify(parsedImages);
-    }
-
-    function removeImage(index) {
-        parsedImages.splice(index, 1);
-        renderImages();
-    }
-
-    function proxyAndCrop(index) {
-        openCropper(parsedImages[index], index);
-    }
-
-    function addManualImage() {
-        var url = document.getElementById('manual-img-url').value.trim();
-        if (!url) return;
-        if (url.indexOf('http') !== 0) {
-            alert('Введіть коректне посилання на фото (починається з http)');
-            return;
-        }
-        parsedImages.push(url);
-        renderImages();
-        document.getElementById('manual-img-url').value = '';
-    }
-
-    function uploadLocalImages(input) {
-        var files = Array.from(input.files);
-        if (!files.length) return;
-        var formData = new FormData();
-        files.forEach(function(f) { formData.append('images', f); });
-        fetch('/api/upload-multiple', { method: 'POST', body: formData })
-            .then(function(r) { return r.json(); })
-            .then(function(data) {
-                if (data.urls) {
-                    parsedImages = parsedImages.concat(data.urls);
-                    renderImages();
-                }
-            })
-            .catch(function() { alert('Помилка завантаження файлів'); });
-        input.value = '';
-    }
-
-    function parseUrl() {
-        var url = document.getElementById('parse-url').value.trim();
-        if (!url) { alert('Вставте URL товару'); return; }
-        var btn = document.getElementById('parse-btn');
-        var status = document.getElementById('parse-status');
-        btn.disabled = true;
-        btn.textContent = '⏳ Парсимо...';
-        status.innerHTML = '<span style="color:#666;">Завантаження даних...</span>';
-        fetch('/api/parse-url', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: url })
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            btn.disabled = false;
-            btn.textContent = '🔍 Парсити';
-            if (data.error) { status.innerHTML = '<span style="color:#ef4444;">❌ ' + data.error + '</span>'; return; }
-            if (data.name) document.getElementById('product-name').value = data.name;
-            if (data.description) document.getElementById('product-description').value = data.description;
-            if (data.brand) document.getElementById('product-brand').value = data.brand;
-            if (data.price > 0) document.getElementById('product-price').value = Math.round(data.price);
-            var nameLower = (data.name || '').toLowerCase();
-            var genderEl = document.getElementById('product-gender');
-            var typeEl = document.getElementById('product-type');
-            if (genderEl) {
-                if (nameLower.indexOf('жін') !== -1 || nameLower.indexOf('woman') !== -1 || nameLower.indexOf('women') !== -1) genderEl.value = 'жіночий';
-                else if (nameLower.indexOf('чол') !== -1 || nameLower.indexOf('man') !== -1 || nameLower.indexOf('men') !== -1) genderEl.value = 'чоловічий';
-            }
-            if (typeEl) {
-                if (nameLower.indexOf('t-shirt') !== -1 || nameLower.indexOf('футбол') !== -1) typeEl.value = 'футболка';
-                else if (nameLower.indexOf('shirt') !== -1 || nameLower.indexOf('сорочк') !== -1) typeEl.value = 'сорочка';
-                else if (nameLower.indexOf('jeans') !== -1 || nameLower.indexOf('джинс') !== -1) typeEl.value = 'джинси';
-                else if (nameLower.indexOf('jacket') !== -1 || nameLower.indexOf('куртк') !== -1) typeEl.value = 'куртка';
-                else if (nameLower.indexOf('sweater') !== -1 || nameLower.indexOf('светр') !== -1 || nameLower.indexOf('hoodie') !== -1) typeEl.value = 'светр';
-                else if (nameLower.indexOf('pants') !== -1 || nameLower.indexOf('штан') !== -1 || nameLower.indexOf('trousers') !== -1) typeEl.value = 'штани';
-                else if (nameLower.indexOf('sneaker') !== -1 || nameLower.indexOf('кросівк') !== -1 || nameLower.indexOf('shoe') !== -1) typeEl.value = 'кросівки';
-                else if (nameLower.indexOf('dress') !== -1 || nameLower.indexOf('сукн') !== -1) typeEl.value = 'сукня';
-            }
-            var rawImages = data.images || [];
-            if (data.image_url && rawImages.indexOf(data.image_url) === -1) rawImages.unshift(data.image_url);
-            parsedImages = rawImages.slice(0, 8);
-            renderImages();
-            updateDefaultSizes();
-            status.innerHTML = '<span style="color:#10B981;">✅ ' + (data.name || 'товар') + ' | ' + parsedImages.length + ' фото</span>';
-        })
-        .catch(function(err) {
-            btn.disabled = false;
-            btn.textContent = '🔍 Парсити';
-            status.innerHTML = '<span style="color:#ef4444;">❌ Помилка: ' + err.message + '</span>';
-        });
-    }
-
-    // Add product form submit
-    document.getElementById('product-form').onsubmit = function(e) {
-        e.preventDefault();
-        var formData = new FormData(this);
-        var data = {};
-        formData.forEach(function(v, k) { data[k] = v; });
-        data.price = parseFloat(data.price);
-        data.stock = parseInt(data.stock) || 0;
-        data.category_id = parseInt(data.category_id) || 1;
-        delete data.image_urls;
-        if (parsedImages.length > 0) data.image_urls = parsedImages;
-        var btn = this.querySelector('button[type="submit"]');
-        btn.disabled = true;
-        btn.textContent = '⏳ Додаємо...';
-        fetch('/api/products', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(data)
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(d) {
-            btn.disabled = false;
-            btn.textContent = '✅ Додати товар';
-            if (d.error) alert('Помилка: ' + d.error);
-            else if (d.id) { alert('Товар додано! ID: ' + d.id); location.reload(); }
-            else alert('Невідома відповідь: ' + JSON.stringify(d));
-        })
-        .catch(function(err) {
-            btn.disabled = false;
-            btn.textContent = '✅ Додати товар';
-            alert('Помилка мережі: ' + err.message);
-        });
-        return false;
-    };
-
-    // ============================================================
-    // CROPPER
-    // ============================================================
-    var cropperInstance = null;
-    var cropperImageIndex = -1;
-
-    function openCropper(imgUrl, index) {
-        cropperImageIndex = index;
-        var modal = document.getElementById('cropper-modal');
-        var img = document.getElementById('cropper-image');
-        modal.style.display = 'flex';
-        if (cropperInstance) { cropperInstance.destroy(); cropperInstance = null; }
-        img.onload = null; img.onerror = null;
-        img.style.display = 'block';
-        img.removeAttribute('crossorigin');
-        img.onload = function() {
-            cropperInstance = new Cropper(img, {
-                aspectRatio: NaN, viewMode: 1, autoCropArea: 0.9,
-                responsive: true, background: false, checkCrossOrigin: false,
-            });
-        };
-        img.src = '';
-        setTimeout(function() { img.src = imgUrl; }, 50);
-    }
-
-    function closeCropper() {
-        document.getElementById('cropper-modal').style.display = 'none';
-        if (cropperInstance) { cropperInstance.destroy(); cropperInstance = null; }
-    }
-
-    function setCropRatio(w, h) {
-        if (cropperInstance) cropperInstance.setAspectRatio(isNaN(w) ? NaN : w / h);
-        document.querySelectorAll('.crop-ratio-btn').forEach(function(b) { b.style.background = '#374151'; });
-        if (event && event.target) event.target.style.background = '#10B981';
-    }
-
-    function rotateCrop(deg) {
-        if (cropperInstance) cropperInstance.rotate(deg);
-    }
-
-    function applyCrop() {
-        if (!cropperInstance) return;
-        var btn = document.querySelector('[onclick="applyCrop()"]');
-        if (btn) { btn.disabled = true; btn.textContent = '⏳ Збереження...'; }
-        var canvas;
-        try {
-            canvas = cropperInstance.getCroppedCanvas({ maxWidth: 1200, maxHeight: 1200, imageSmoothingEnabled: true, imageSmoothingQuality: 'high' });
-        } catch(e) {
-            if (btn) { btn.disabled = false; btn.textContent = '✅ Застосувати'; }
-            return;
-        }
-        try {
-            canvas.toBlob(function(blob) {
-                if (!blob) { if (btn) { btn.disabled = false; btn.textContent = '✅ Застосувати'; } return; }
-                var formData = new FormData();
-                formData.append('images', blob, 'cropped_' + Date.now() + '.jpg');
-                fetch('/api/upload-multiple', { method: 'POST', body: formData })
-                    .then(function(r) { return r.json(); })
-                    .then(function(data) {
-                        if (data.urls && data.urls[0]) {
-                            if (cropperImageIndex >= 0) parsedImages[cropperImageIndex] = data.urls[0];
-                            else parsedImages.push(data.urls[0]);
-                            renderImages();
-                            closeCropper();
-                        }
-                    })
-                    .finally(function() { if (btn) { btn.disabled = false; btn.textContent = '✅ Застосувати'; } });
-            }, 'image/jpeg', 0.9);
-        } catch(e) {
-            if (btn) { btn.disabled = false; btn.textContent = '✅ Застосувати'; }
-            closeCropper();
-        }
-    }
-
-    document.getElementById('cropper-modal').addEventListener('click', function(e) {
-        if (e.target === this) closeCropper();
-    });
-
-    // ============================================================
-    // IMPORT FUNCTIONALITY
-    // ============================================================
-    var importFile = null;
-
-    function handleImportFile(input) {
-        var file = input.files[0];
-        if (!file) return;
-        importFile = file;
-        document.getElementById('import-file-name').textContent = file.name + ' (' + (file.size / 1024).toFixed(1) + ' KB)';
-        document.getElementById('preview-btn').style.display = 'inline-block';
-        document.getElementById('import-preview-container').style.display = 'none';
-        document.getElementById('import-execute-section').style.display = 'none';
-        document.getElementById('import-report').style.display = 'none';
-    }
-
-    function previewImport() {
-        if (!importFile) { alert('Оберіть файл'); return; }
-        var btn = document.getElementById('preview-btn');
-        btn.disabled = true;
-        btn.textContent = '⏳ Зчитування...';
-        var formData = new FormData();
-        formData.append('file', importFile);
-        fetch('/api/import/preview', { method: 'POST', body: formData })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            btn.disabled = false;
-            btn.textContent = '👁️ Попередній перегляд';
-            if (data.error) { alert(data.error); return; }
-            var container = document.getElementById('import-preview-container');
-            container.style.display = 'block';
-            document.getElementById('import-preview-title').textContent = 'Попередній перегляд';
-            document.getElementById('import-preview-count').textContent = 'Знайдено ' + data.total + ' товарів' + (data.total > 50 ? ' (показано перші 50)' : '');
-            var thead = document.getElementById('import-preview-thead');
-            thead.innerHTML = '<th>#</th><th>Назва (UA)</th><th>Оригінал</th><th>Бренд</th><th>Ціна</th><th>Категорія</th><th>Розміри</th><th>Кількість</th>';
-            var tbody = document.getElementById('import-preview-tbody');
-            tbody.innerHTML = data.rows.map(function(row, i) {
-                return '<tr><td>' + (row.row_num || (i+2)) + '</td><td><strong>' + escapeHtml(row.normalized_name || row.name || '') + '</strong></td><td style="font-size:0.75rem;color:var(--gray-400);">' + escapeHtml(row.name || '').substring(0,30) + '</td><td>' + escapeHtml(row.brand || '') + '</td><td>' + (row.price || 0) + ' грн</td><td>' + escapeHtml(row.category || '-') + '</td><td style="font-size:0.8rem;">' + escapeHtml(row.sizes || '') + '</td><td>' + (row.stock || 0) + '</td></tr>';
-            }).join('');
-            var errorsDiv = document.getElementById('import-preview-errors');
-            if (data.errors && data.errors.length > 0) {
-                errorsDiv.innerHTML = '<div style="background:#FEF2F2;padding:0.75rem;border-radius:8px;border:1px solid #FECACA;"><strong style="color:#DC2626;">⚠️ Попередження (' + data.errors.length + '):</strong><ul style="margin:0.5rem 0 0 1.25rem;font-size:0.85rem;color:#7F1D1D;">' + data.errors.map(function(e) { return '<li>' + escapeHtml(e) + '</li>'; }).join('') + '</ul></div>';
-            } else {
-                errorsDiv.innerHTML = '<p style="color:var(--primary-dark,#059669);font-size:0.9rem;">✅ Помилок не знайдено</p>';
-            }
-            if (data.total > 0) {
-                document.getElementById('import-execute-section').style.display = 'block';
-                document.getElementById('execute-btn').textContent = '🚀 Імпортувати ' + data.total + ' товарів';
-            }
-        })
-        .catch(function(err) {
-            btn.disabled = false;
-            btn.textContent = '👁️ Попередній перегляд';
-            alert('Помилка: ' + err.message);
-        });
-    }
-
-    function executeImport() {
-        if (!importFile) { alert('Оберіть файл'); return; }
-        var btn = document.getElementById('execute-btn');
-        btn.disabled = true;
-        btn.textContent = '⏳ Імпорт...';
-        var formData = new FormData();
-        formData.append('file', importFile);
-        fetch('/api/import/execute', { method: 'POST', body: formData })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            btn.disabled = false;
-            btn.textContent = '🚀 Імпортувати товари';
-            document.getElementById('import-execute-section').style.display = 'none';
-            if (data.error) { alert(data.error); return; }
-            var reportDiv = document.getElementById('import-report');
-            reportDiv.style.display = 'block';
-            var report = data.report || {};
-            var summaryDiv = document.getElementById('import-report-summary');
-            summaryDiv.innerHTML =
-                '<div style="background:#ECFDF5;padding:1rem;border-radius:8px;text-align:center;"><div style="font-size:1.5rem;font-weight:800;color:#059669;">' + (report.created || 0) + '</div><div style="font-size:0.8rem;color:#065F46;">Створено</div></div>' +
-                '<div style="background:#DBEAFE;padding:1rem;border-radius:8px;text-align:center;"><div style="font-size:1.5rem;font-weight:800;color:#1D4ED8;">' + (report.updated || 0) + '</div><div style="font-size:0.8rem;color:#1E3A5F;">Оновлено</div></div>' +
-                '<div style="background:#FEF2F2;padding:1rem;border-radius:8px;text-align:center;"><div style="font-size:1.5rem;font-weight:800;color:#DC2626;">' + (report.errors || 0) + '</div><div style="font-size:0.8rem;color:#7F1D1D;">Помилок</div></div>';
-            var details = report.details || [];
-            var detailsDiv = document.getElementById('import-report-details');
-            if (details.length > 0) {
-                detailsDiv.innerHTML = '<table style="width:100%;font-size:0.8rem;border-collapse:collapse;"><thead><tr style="background:var(--gray-100,#F3F4F6);"><th style="padding:0.5rem;text-align:left;">Рядок</th><th style="padding:0.5rem;text-align:left;">Назва</th><th style="padding:0.5rem;text-align:left;">Дія</th><th style="padding:0.5rem;text-align:left;">Деталі</th></tr></thead><tbody>' + details.map(function(d) {
-                    var color = d.action === 'created' ? '#059669' : d.action === 'updated' ? '#1D4ED8' : '#DC2626';
-                    var icon = d.action === 'created' ? '✅' : d.action === 'updated' ? '🔄' : '❌';
-                    return '<tr style="border-bottom:1px solid #F3F4F6;"><td style="padding:0.4rem 0.5rem;">' + d.row + '</td><td style="padding:0.4rem 0.5rem;">' + escapeHtml(d.name || '') + '</td><td style="padding:0.4rem 0.5rem;color:' + color + ';">' + icon + ' ' + d.action + '</td><td style="padding:0.4rem 0.5rem;color:#6B7280;">' + escapeHtml(d.message || '') + '</td></tr>';
-                }).join('') + '</tbody></table>';
-            }
-        })
-        .catch(function(err) {
-            btn.disabled = false;
-            btn.textContent = '🚀 Імпортувати товари';
-            alert('Помилка: ' + err.message);
-        });
-    }
-
-    function escapeHtml(str) {
-        if (!str) return '';
-        return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-    }
-
-    // ============================================================
-    // PHOTO FINDER
-    // ============================================================
-    var pfSkipIds = [];
-    var pfCurrentProductId = null;
-
-    function loadPhotoStats() {
-        fetch('/api/import/photo-stats').then(function(r){return r.json();}).then(function(d){
-            var t=document.getElementById('ps-total');if(t)t.textContent=d.total||0;
-            var w=document.getElementById('ps-with');if(w)w.textContent=d.with_photo||0;
-            var wo=document.getElementById('ps-without');if(wo)wo.textContent=d.without_photo||0;
-        }).catch(function(){});
-    }
-
-    function startPhotoSearch() {
-        var btn=document.getElementById('pf-start-btn');
-        if(btn){btn.disabled=true;btn.textContent='Пошук...';}
-        fetch('/api/import/photo-search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({skip_ids:pfSkipIds})})
-        .then(function(r){return r.json();})
-        .then(function(d){
-            if(btn){btn.disabled=false;btn.textContent='Знайти фото (наступний товар)';}
-            if(d.done){document.getElementById('pf-product').style.display='none';pfLog('Всі товари оброблені!');return;}
-            pfCurrentProductId=d.product_id;
-            document.getElementById('pf-product').style.display='block';
-            document.getElementById('pf-name').textContent=d.name||'';
-            document.getElementById('pf-brand').textContent=d.brand||'';
-            document.getElementById('pf-sku').textContent=d.sku||'';
-            document.getElementById('pf-original').textContent=d.original_name||'';
-            document.getElementById('pf-remaining').textContent='Залишилось: '+(d.remaining||0);
-            var grid=document.getElementById('pf-results');
-            if(d.results&&d.results.length>0&&d.results[0].url){
-                grid.innerHTML=d.results.map(function(r){
-                    return '<div style="cursor:pointer;border:2px solid transparent;border-radius:8px;overflow:hidden;transition:border-color 0.2s;" onclick="pfSelect(\''+r.url.replace(/'/g,"\\'")+'\')" onmouseover="this.style.borderColor=\'#10B981\'" onmouseout="this.style.borderColor=\'transparent\'"><img src="'+(r.thumbnail||r.url)+'" style="width:100%;height:80px;object-fit:cover;" onerror="this.parentElement.style.display=\'none\'"><div style="font-size:0.55rem;color:#999;padding:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+(r.source||'')+'</div></div>';
-                }).join('');
-            } else if(d.results&&d.results[0]&&d.results[0].search_url){
-                grid.innerHTML='<div style="grid-column:span 5;text-align:center;padding:1rem;"><p style="color:#666;margin-bottom:0.5rem;">API не знайшов. Спробуйте вручну:</p>'+d.results.map(function(r){return '<a href="'+r.search_url+'" target="_blank" style="display:inline-block;margin:0.25rem;padding:0.3rem 0.7rem;background:#f3f4f6;border-radius:4px;font-size:0.7rem;color:#3b82f6;">Google</a>';}).join('')+'</div>';
-            } else {
-                grid.innerHTML='<div style="grid-column:span 5;text-align:center;color:#999;padding:1rem;">Не знайдено</div>';
-            }
-            pfLog('Пошук: '+(d.name||'')+' ['+d.mode+']');
-        })
-        .catch(function(e){if(btn){btn.disabled=false;btn.textContent='Знайти фото';}pfLog('Помилка: '+e.message);});
-    }
-
-    function pfSelect(url){
-        if(!pfCurrentProductId||!url)return;
-        pfLog('Зберігаю фото ID='+pfCurrentProductId+'...');
-        fetch('/api/import/set-photo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_id:pfCurrentProductId,image_url:url})})
-        .then(function(r){return r.json();}).then(function(d){
-            if(d.success){pfLog('OK! Фото збережено');loadPhotoStats();startPhotoSearch();}
-            else pfLog('Помилка: '+(d.error||''));
-        });
-    }
-
-    function skipPhoto(){if(pfCurrentProductId){pfSkipIds.push(pfCurrentProductId);pfLog('Пропущено ID='+pfCurrentProductId);}startPhotoSearch();}
-
-    function setManualPhoto(){var url=document.getElementById('pf-manual-url').value.trim();if(!url||!pfCurrentProductId)return;pfSelect(url);document.getElementById('pf-manual-url').value='';}
-
-    function pfLog(msg){var l=document.getElementById('pf-log');if(l)l.innerHTML='<div>'+new Date().toLocaleTimeString()+' — '+msg+'</div>'+l.innerHTML;}
-
-    // ============================================================
-    // PROMO CODES
-    // ============================================================
-    function loadPromoCodes() {
-        fetch('/api/promo/list')
-            .then(function(r) { return r.json(); })
-            .then(function(promos) {
-                var list = document.getElementById('promo-list');
-                if (promos.length === 0) {
-                    list.innerHTML = '<p style="text-align:center;color:var(--gray-500);">Промокодів поки немає</p>';
-                    return;
-                }
-                list.innerHTML = promos.map(function(p) {
-                    return '<div style="background:var(--white);border:1px solid var(--gray-200);border-radius:12px;padding:1.5rem;margin-bottom:1rem;">' +
-                        '<div style="display:flex;justify-content:space-between;align-items:start;margin-bottom:1rem;"><div>' +
-                        '<h4 style="font-size:1.25rem;font-weight:700;color:var(--primary-dark);margin-bottom:0.5rem;">' + p.code + '</h4>' +
-                        '<p style="color:var(--gray-600);">' + (p.discount_type === 'percent' ? p.discount_value + '%' : p.discount_value + ' грн') + ' знижка</p></div>' +
-                        '<span style="padding:0.375rem 0.875rem;border-radius:50px;font-size:0.85rem;font-weight:600;background:' + (p.active ? 'var(--primary-50)' : 'var(--gray-100)') + ';color:' + (p.active ? 'var(--primary-dark)' : 'var(--gray-600)') + ';">' + (p.active ? '✓ Активний' : '✗ Неактивний') + '</span></div>' +
-                        '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;font-size:0.9rem;color:var(--gray-600);">' +
-                        '<div><strong>Використано:</strong> ' + p.current_uses + (p.max_uses > 0 ? ' / ' + p.max_uses : '') + '</div>' +
-                        '<div><strong>Дійсний до:</strong> ' + (p.valid_until || 'Необмежено') + '</div></div></div>';
-                }).join('');
-            })
-            .catch(function() {
-                document.getElementById('promo-list').innerHTML = '<p style="text-align:center;color:var(--danger);">Помилка завантаження</p>';
-            });
-    }
-
-    function createPromo(e) {
-        e.preventDefault();
-        var form = e.target;
-        var data = {
-            code: form.code.value.toUpperCase(),
-            discount_type: form.discount_type.value,
-            discount_value: parseFloat(form.discount_value.value),
-            min_order_amount: parseFloat(form.min_order_amount.value) || 0,
-            max_uses: parseInt(form.max_uses.value) || 0,
-            valid_until: form.valid_until.value || null
-        };
-        fetch('/api/promo/create', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(data)
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(res) {
-            if (res.success) { alert('✅ Промокод створено!'); form.reset(); loadPromoCodes(); }
-            else alert('❌ Помилка: ' + (res.error || 'Спробуйте ще раз'));
-        })
-        .catch(function(err) { alert('❌ Помилка: ' + err.message); });
-    }
-
-    // ============================================================
-    // INIT
-    // ============================================================
-    document.addEventListener('DOMContentLoaded', function() {
-        renderSizesBuilder('XS:1,S:1,M:1,L:1,XL:1,XXL:1');
-        var manualInput = document.getElementById('manual-img-url');
-        if (manualInput) {
-            manualInput.addEventListener('keydown', function(e) {
-                if (e.key === 'Enter') { e.preventDefault(); addManualImage(); }
-            });
-        }
-        loadPromoCodes();
-        setTimeout(loadPhotoStats, 1000);
-    });
-    </script>
-</body>
-</html>
+updateDefaultSizes();fo();fp();showTab(location.hash.slice(1)||'dashboard');
+</script>
+{% endblock %}

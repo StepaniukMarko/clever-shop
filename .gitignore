@@ -75,3 +75,10 @@ config.json
 .env.*
 !.env.example
 dev/backups/
+
+# dumps and archives never go to git
+*.dump
+*.sql.gz
+*.tgz
+*.zip
+.pytest_cache/

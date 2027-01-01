@@ -31,11 +31,11 @@ print()
 
 # 3. Інші змінні
 print("3️⃣  TELEGRAM_BOT_TOKEN:")
-print("   8735115362:AAHN_uuxpGm3Ut6U_Zu3Ku10xN96xC4AIko")
+print("   <TELEGRAM_BOT_TOKEN>")
 print()
 
 print("4️⃣  TELEGRAM_CHAT_ID:")
-print("   711331128")
+print("   <TELEGRAM_CHAT_ID>")
 print()
 
 print("=" * 60)
@@ -47,7 +47,7 @@ print()
 print(f"SECRET_KEY = {secret_key}")
 if admin_password:
     print(f"ADMIN_PASSWORD_HASH = {admin_hash}")
-print("TELEGRAM_BOT_TOKEN = 8735115362:AAHN_uuxpGm3Ut6U_Zu3Ku10xN96xC4AIko")
-print("TELEGRAM_CHAT_ID = 711331128")
+print("TELEGRAM_BOT_TOKEN = <TELEGRAM_BOT_TOKEN>")
+print("TELEGRAM_CHAT_ID = <TELEGRAM_CHAT_ID>")
 print()
 print("🚀 Після додавання - зроби git push!")

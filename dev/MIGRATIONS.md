@@ -46,3 +46,8 @@ New code + old schema = startup error by design. On Railway run the upgrade as a
 ## Tests
     export TEST_DATABASE_URL=postgresql://USER:PASS@127.0.0.1:5432/clever_test   # must be local and end in _test
     python -m pytest tests          # the role needs CREATEDB (migration tests create/drop scratch *_test DBs)
+
+## Later revisions
+
+`0002_payment_state`, `0003_order_tokens_audit`, `0004_admin_accounts` are additive too and are applied by the same `db upgrade`.
+After 0004 create the first administrator (`flask --app app admin create-owner <login>`): until then nobody can sign in to /admin.

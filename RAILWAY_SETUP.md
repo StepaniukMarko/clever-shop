@@ -1,3 +1,5 @@
+> **Застаріло.** Чинна інструкція: `DEPLOYMENT_GUIDE.md`. Спільний пароль адміністратора (`ADMIN_PASSWORD_HASH`) більше не використовується, а значення, які раніше були в цьому файлі, вважаються скомпрометованими.
+
 # 🚂 НАЛАШТУВАННЯ RAILWAY
 
 ## ⚠️ ВАЖЛИВО! Додай ці змінні оточення в Railway:
@@ -33,12 +35,12 @@ python -c "from werkzeug.security import generate_password_hash; print(generate_
 
 #### 3. TELEGRAM_BOT_TOKEN (ОБОВ'ЯЗКОВО!)
 ```
-TELEGRAM_BOT_TOKEN = 8735115362:AAHN_uuxpGm3Ut6U_Zu3Ku10xN96xC4AIko
+TELEGRAM_BOT_TOKEN = <TELEGRAM_BOT_TOKEN>
 ```
 
 #### 4. TELEGRAM_CHAT_ID (ОБОВ'ЯЗКОВО!)
 ```
-TELEGRAM_CHAT_ID = 711331128
+TELEGRAM_CHAT_ID = <TELEGRAM_CHAT_ID>
 ```
 
 #### 5. LIQPAY_PUBLIC_KEY (якщо є)
@@ -63,8 +65,8 @@ LIQPAY_PRIVATE_KEY = твій_приватний_ключ
 ```
 SECRET_KEY = a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2w3x4y5z6
 ADMIN_PASSWORD_HASH = pbkdf2:sha256:260000$abc123$def456...
-TELEGRAM_BOT_TOKEN = 8735115362:AAHN_uuxpGm3Ut6U_Zu3Ku10xN96xC4AIko
-TELEGRAM_CHAT_ID = 711331128
+TELEGRAM_BOT_TOKEN = <TELEGRAM_BOT_TOKEN>
+TELEGRAM_CHAT_ID = <TELEGRAM_CHAT_ID>
 LIQPAY_PUBLIC_KEY = sandbox_i00000000000
 LIQPAY_PRIVATE_KEY = sandbox_xxxxxxxxxxxxxxxxxxxxxxxx
 ```

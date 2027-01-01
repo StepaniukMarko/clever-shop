@@ -14,7 +14,6 @@ Copy `.env.example` to `.env.dev` (gitignored) and fill **local** values. Put th
 ```
 APP_ENV=development
 SECRET_KEY=<python -c "import secrets;print(secrets.token_hex(32))">
-ADMIN_PASSWORD_HASH='<python -c "from werkzeug.security import generate_password_hash as g;print(g('choose-a-dev-password'))">'
 DATABASE_URL=postgresql://clever_dev:<DEV_DB_PASSWORD>@127.0.0.1:5432/clever_dev
 TEST_DATABASE_URL=postgresql://clever_dev:<DEV_DB_PASSWORD>@127.0.0.1:5432/clever_test
 ```
@@ -34,3 +33,12 @@ python -m pytest tests -q          # security tests (refuse to run unless the DB
 python -m pytest test_app.py -q    # existing project tests
 ```
 `dev/schema.local.sql` is the schema generated from the models (schema only, no data). `dev/inspect_schema.py` prints tables/columns/row counts of the DB in `DATABASE_URL`.
+
+## Administrators (since Phase 2F)
+
+There is no shared password and no default account; `ADMIN_PASSWORD_HASH` is ignored. Create the first owner (the password is asked
+for interactively, 12+ characters), then sign in at `/admin/login` and add the others at `/admin/users/`:
+
+    flask --app app admin create-owner <login>
+    flask --app app admin reset-password <login>     # recovery: new password, unblock, sign out everywhere, clear login limits
+    flask --app app admin list

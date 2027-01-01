@@ -6,19 +6,34 @@ attach_key_logic(model) fills name_key/slug automatically so no code path can fo
 from types import SimpleNamespace
 
 from sqlalchemy import CheckConstraint, Index, event, func, inspect as sa_inspect, select, text
+from sqlalchemy.orm import Session, object_session
 
 from .keys import normalize_key, slugify
 
 
-def _unique_slug(connection, table, base):
-    # rows of one flush are INSERTed together, so slugs handed out in this transaction must be remembered
-    pending = connection.info.setdefault("_pending_slugs", {}).setdefault(table.name, set())
+_PENDING = "_catalog_pending_slugs"
+
+
+def _unique_slug(connection, table, base, session):
+    """Rows of ONE flush are INSERTed together, so slugs handed out inside this flush must be remembered.
+    The memo lives on the Session and is dropped right after the flush (see _clear_pending)."""
+    pending = session.info.setdefault(_PENDING, {}).setdefault(table.name, set())
     taken = {r[0] for r in connection.execute(select(table.c.slug).where(table.c.slug.like(base + "%")))} | pending
     slug, n = base, 2
     while slug in taken:
         slug, n = f"{base}-{n}", n + 1
     pending.add(slug)
     return slug
+
+
+@event.listens_for(Session, "after_flush_postexec")
+def _clear_pending(session, flush_context):
+    session.info.pop(_PENDING, None)
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_pending_rb(session):
+    session.info.pop(_PENDING, None)
 
 
 def attach_key_logic(model):
@@ -30,14 +45,14 @@ def attach_key_logic(model):
         if target.name is not None:
             target.name_key = normalize_key(target.name)
         if "slug" in table.c and not target.slug:
-            target.slug = _unique_slug(connection, table, slugify(target.name, fallback=table.name))
+            target.slug = _unique_slug(connection, table, slugify(target.name, fallback=table.name), object_session(target))
 
     @event.listens_for(model, "before_update")
     def _before_update(mapper, connection, target):
         if sa_inspect(target).attrs.name.history.has_changes() and target.name is not None:
             target.name_key = normalize_key(target.name)
         if "slug" in table.c and not target.slug:
-            target.slug = _unique_slug(connection, table, slugify(target.name, fallback=table.name))
+            target.slug = _unique_slug(connection, table, slugify(target.name, fallback=table.name), object_session(target))
 
 
 def attach_category_indexes(Category):

@@ -1,53 +1,14 @@
 {% extends "base.html" %}
-
-{% block title %}Дякуємо за замовлення - Clever{% endblock %}
-
-{% block head %}
-<meta name="robots" content="noindex, nofollow">
-{% endblock %}
-
-{% block content %}
-<div class="thankyou-container">
-    <div class="thankyou-icon">✓</div>
-    
-    <h1>Дякуємо за замовлення!</h1>
-    <p class="order-number">Замовлення #{{ order.id }} успішно оформлено</p>
-    
-    <div class="order-details">
-        <h3>📋 Деталі замовлення</h3>
-        
-        <div class="order-row">
-            <span>Замовник:</span>
-            <span>{{ order.customer_name }}</span>
-        </div>
-        <div class="order-row">
-            <span>Телефон:</span>
-            <span>{{ order.phone }}</span>
-        </div>
-        {% if order.email %}
-        <div class="order-row">
-            <span>Email:</span>
-            <span>{{ order.email }}</span>
-        </div>
-        {% endif %}
-        <div class="order-row">
-            <span>Доставка:</span>
-            <span>{{ order.delivery_address }}</span>
-        </div>
-        <div class="order-row">
-            <span>Сума замовлення:</span>
-            <span style="color:var(--primary-dark);font-weight:700;">{{ "{:,.0f}".format(order.total).replace(",", " ") }} грн</span>
-        </div>
-    </div>
-    
-    <div class="info-card" style="text-align:left;margin-bottom:2rem;">
-        <h3 style="margin-bottom:0.75rem;">📞 Що далі?</h3>
-        <p style="margin:0;color:var(--gray-600);">Наш менеджер зв'яжеться з вами протягом 30 хвилин для підтвердження замовлення. Якщо у вас є питання — телефонуйте <a href="tel:+380632665135" style="color:var(--primary);font-weight:600;">+38 (063) 266-51-35</a> або пишіть в <a href="https://t.me/clevershopv" target="_blank" style="color:var(--primary);font-weight:600;">Telegram</a>.</p>
-    </div>
-    
-    <div class="thankyou-actions">
-        <a href="/" class="btn btn-primary btn-lg">🏠 На головну</a>
-        <a href="/#products" class="btn btn-secondary btn-lg">🛍️ Продовжити покупки</a>
-    </div>
-</div>
-{% endblock %}
+{% import '_v3.html' as v3 with context %}
+{% block title %}Дякуємо за замовлення — CLEVER Smart Wear{% endblock %}
+{% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block content %}{{ v3.head('Замовлення №' ~ order.id, 'Дякуємо за замовлення') }}
+<div class="w2 doc"><p class="big">Замовлення №{{ order.id }} оформлено.</p>{% if order.payment_method == 'online' %}<p class="pst {{ order.payment_status }}" role="status">{% if order.payment_status == 'paid' %}Оплату отримано.
+{% elif order.payment_status == 'conflict' %}Оплату отримано, наш менеджер зв'яжеться з вами щодо замовлення.
+{% elif order.payment_status == 'failed' %}Оплата не пройшла. Зверніться до нас, і ми допоможемо завершити замовлення.
+{% elif order.payment_status == 'refunded' %}Кошти повернено.
+{% elif order.payment_status == 'expired' %}Час на оплату минув, замовлення скасовано. Оформіть його ще раз або напишіть нам.
+{% else %}Очікуємо підтвердження оплати від платіжної системи. Оновіть сторінку за хвилину.{% endif %}</p>{% endif %}
+<dl class="fx wide"><dt>Замовник</dt><dd>{{ order.customer_name }}</dd><dt>Телефон</dt><dd>{{ order.customer_phone }}</dd>{% if order.customer_email %}<dt>Email</dt><dd>{{ order.customer_email }}</dd>{% endif %}<dt>Доставка</dt><dd>{{ order.delivery }}</dd><dt>Оплата</dt><dd>{{ 'Онлайн карткою' if order.payment_method == 'online' else 'При отриманні' }}</dd><dt>Сума</dt><dd><b>{{ v3.money(order.total_price) }}</b></dd></dl>
+<h2>Що далі</h2><p>Менеджер зв’яжеться з вами, щоб підтвердити замовлення. Працюємо щодня з 10:00 до 20:00. Питання: <a class="lk" href="tel:+380632665135">+38 (063) 266-51-35</a> або <a class="lk" href="https://t.me/clevershopv" target="_blank" rel="noopener">Telegram</a>.</p>
+<p class="aft"><a class="btn" href="/catalog">Продовжити покупки</a></p></div>{% endblock %}

@@ -1,8 +1,6 @@
-const CACHE_NAME = 'clever-shop-v2';
+const CACHE_NAME = 'clever-shop-v7-static-only';
+// Only public static files are stored. Pages and API answers may contain personal data or a session, so they always come from the network.
 const urlsToCache = [
-  '/',
-  '/static/style.css',
-  '/static/script.js',
   '/static/logo.png',
   '/static/manifest.json'
 ];
@@ -10,52 +8,23 @@ const urlsToCache = [
 // Install event - cache resources
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => {
-        console.log('Opened cache');
-        // Додаємо файли по одному, щоб один невдалий не зупинив весь процес
-        return Promise.allSettled(
-          urlsToCache.map(url => 
-            cache.add(url).catch(err => console.log('Failed to cache:', url))
-          )
-        );
-      })
+    caches.open(CACHE_NAME).then(cache => Promise.allSettled(urlsToCache.map(url => cache.add(url))))
   );
-  // Активувати новий SW одразу
   self.skipWaiting();
 });
 
-// Fetch event - serve from cache when offline
+// Fetch event - static files only, everything else is left to the browser
 self.addEventListener('fetch', event => {
-  // Ігноруємо не-GET запити
-  if (event.request.method !== 'GET') return;
-  
-  // Ігноруємо зовнішні запити
-  if (!event.request.url.startsWith(self.location.origin)) return;
-  
+  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || !url.pathname.startsWith('/static/')) return;
   event.respondWith(
-    caches.match(event.request)
-      .then(response => {
-        // Return cached version or fetch from network
-        if (response) {
-          return response;
-        }
-        
-        return fetch(event.request).then(response => {
-          // Кешуємо нові успішні відповіді
-          if (response && response.status === 200 && response.type === 'basic') {
-            const responseToCache = response.clone();
-            caches.open(CACHE_NAME).then(cache => {
-              cache.put(event.request, responseToCache);
-            });
-          }
-          return response;
-        });
-      })
-      .catch(() => {
-        // Повертаємо офлайн сторінку якщо є
-        return caches.match('/');
-      })
+    caches.match(event.request).then(hit => hit || fetch(event.request).then(response => {
+      if (response && response.status === 200 && response.type === 'basic') {
+        const copy = response.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+      }
+      return response;
+    }))
   );
 });
 

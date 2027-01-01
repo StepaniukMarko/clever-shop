@@ -1,0 +1,1 @@
+<div class="bl">{% for b in h.brands %}{% if b.slug %}<a data-r href="/brand/{{ b.slug }}"><span>{{ b.name }}</span><em>У каталозі</em></a>{% else %}<div data-r class="dim"><span>{{ b.name }}</span></div>{% endif %}{% endfor %}</div>
