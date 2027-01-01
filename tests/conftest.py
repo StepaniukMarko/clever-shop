@@ -38,8 +38,15 @@ def flask_app():
 @pytest.fixture(autouse=True)
 def clean_db(flask_app):
     with flask_app.app_context():
-        for model in (shop.Order, shop.PromoCode, shop.Product):
+        for model in (shop.ProductVariant, shop.ProductImage, shop.Order, shop.PromoCode, shop.Product,
+                      shop.Brand, shop.Color, shop.Material):
             shop.db.session.query(model).delete()
+        C = shop.Category
+        C.query.update({C.size_scale_id: None, C.length_scale_id: None})
+        C.query.filter(C.parent_id.isnot(None)).delete()
+        C.query.filter(C.name.notin_(["Одяг", "Взуття", "Аксесуари"])).delete(synchronize_session=False)
+        shop.SizeValue.query.delete()
+        shop.SizeScale.query.delete()
         shop.db.session.commit()
     yield
 

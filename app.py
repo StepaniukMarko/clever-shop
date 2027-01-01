@@ -2,6 +2,7 @@ import requests
 import os
 from flask import Flask, render_template, request, jsonify, redirect, url_for, session
 from flask_sqlalchemy import SQLAlchemy
+from flask_migrate import Migrate
 from datetime import datetime
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -180,6 +181,7 @@ app.config['WTF_CSRF_TIME_LIMIT'] = None
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 db = SQLAlchemy(app)
+migrate = Migrate(app, db, directory=os.path.join(os.path.abspath(os.path.dirname(__file__)), 'migrations'))
 
 # Ініціалізація CSRF якщо доступний
 if csrf_available:
@@ -214,7 +216,19 @@ else:
 class Category(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
+    # --- catalog phase 1 (all additive; legacy rows stay valid) ---
+    parent_id = db.Column(db.Integer, db.ForeignKey('category.id', ondelete='RESTRICT'), nullable=True, index=True)
+    slug = db.Column(db.String(120), nullable=True)
+    name_key = db.Column(db.String(120), nullable=True)
+    position = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.text('true'))
+    size_scale_id = db.Column(db.Integer, db.ForeignKey('size_scale.id', ondelete='RESTRICT'), nullable=True)
+    length_scale_id = db.Column(db.Integer, db.ForeignKey('size_scale.id', ondelete='RESTRICT'), nullable=True)
     products = db.relationship('Product', backref='category', lazy=True)
+    children = db.relationship('Category', backref=db.backref('parent', remote_side=[id]),
+                               order_by='Category.position', passive_deletes='all')
+    size_scale = db.relationship('SizeScale', foreign_keys=[size_scale_id])
+    length_scale = db.relationship('SizeScale', foreign_keys=[length_scale_id])
 
 class Product(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -236,6 +250,11 @@ class Product(db.Model):
     country = db.Column(db.String(100), default='')
     slug = db.Column(db.String(300), unique=True, nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # --- catalog phase 1 (additive). `stock`, `sizes`, `brand`, `material`, `color` above stay untouched. ---
+    brand_id = db.Column(db.Integer, db.ForeignKey('brand.id', ondelete='RESTRICT'), nullable=True, index=True)
+    material_id = db.Column(db.Integer, db.ForeignKey('material.id', ondelete='RESTRICT'), nullable=True, index=True)
+    legacy_stock = db.Column(db.Integer, nullable=True)   # frozen snapshot of `stock` taken by the migration
+    legacy_sizes = db.Column(db.Text, nullable=True)      # frozen snapshot of `sizes` taken by the migration
 
     def generate_slug(self):
         """Generate URL slug from product name using Ukrainian transliteration."""
@@ -268,6 +287,13 @@ class Product(db.Model):
             else:
                 result.append((part, True))
         return result
+
+from catalog.models import define_models, attach_category_indexes  # noqa: E402
+catalog_models = define_models(db, Category, Product)
+attach_category_indexes(Category)
+SizeScale, SizeValue = catalog_models.SizeScale, catalog_models.SizeValue
+Brand, Color, Material = catalog_models.Brand, catalog_models.Color, catalog_models.Material
+ProductVariant, ProductImage = catalog_models.ProductVariant, catalog_models.ProductImage
 
 class Order(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -1829,9 +1855,23 @@ def account_update():
     session['user_name'] = user.name
     return jsonify({'success': True})
 
+from catalog import schema as _catalog_schema  # noqa: E402
+from catalog.cli import register as _register_catalog_cli  # noqa: E402
+_register_catalog_cli(app, db, Category, catalog_models)
+
+# CLEVER_SKIP_STARTUP_TASKS=1 is ONLY for running `flask db ...` against a legacy schema
+# (import-time create_all/seeds/ALTERs would otherwise run before the migration).
+_SKIP_STARTUP = os.environ.get('CLEVER_SKIP_STARTUP_TASKS', '').strip().lower() in ('1', 'true', 'yes')
+
 with app.app_context():
+  if not _SKIP_STARTUP:
+    _state = _catalog_schema.schema_state(db.engine)
+    if _state == 'outdated':
+        raise RuntimeError(_catalog_schema.OUTDATED_MESSAGE)
     db.create_all()
-    
+    if _state == 'fresh':
+        _catalog_schema.stamp_head(db.engine)   # brand-new DB is created at head; never stamp a legacy DB
+
     # Migrate: add slug column if it doesn't exist (PostgreSQL)
     try:
         from sqlalchemy import text, inspect
@@ -1874,11 +1914,12 @@ with app.app_context():
         print(f"NotificationSubscriber migration check: {e}")
     
     # Ensure all default categories exist
-    default_categories = ['Одяг', 'Взуття', 'Аксесуари']
+    from catalog.taxonomy import TAXONOMY as _TAXONOMY
+    default_categories = {root: slug for root, slug, _children in _TAXONOMY}
     existing = [c.name for c in Category.query.all()]
-    for cat_name in default_categories:
+    for cat_name, cat_slug in default_categories.items():
         if cat_name not in existing:
-            db.session.add(Category(name=cat_name))
+            db.session.add(Category(name=cat_name, slug=cat_slug))
     db.session.commit()
 
 # === PRODUCT IMPORT ===
@@ -2421,11 +2462,16 @@ def api_categories_create():
     name = data.get('name', '').strip()
     if not name:
         return jsonify({'error': 'Назва обов\'язкова'}), 400
-    if Category.query.filter_by(name=name).first():
+    from catalog.keys import normalize_key
+    if Category.query.filter_by(parent_id=None, name_key=normalize_key(name)).first() or Category.query.filter_by(name=name).first():
         return jsonify({'error': 'Категорія вже існує'}), 400
     cat = Category(name=name)
     db.session.add(cat)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:   # race with the unique index (name_key / slug)
+        db.session.rollback()
+        return jsonify({'error': 'Категорія вже існує'}), 400
     return jsonify({'id': cat.id, 'name': cat.name})
 
 # === SEARCH API ===
