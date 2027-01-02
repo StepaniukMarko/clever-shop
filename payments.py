@@ -22,7 +22,7 @@ import requests
 from sqlalchemy import text, update
 from sqlalchemy.exc import IntegrityError
 
-from catalog.storefront import CANCELLED, StockError, order_variant_quantities, reserve_stock
+from catalog.storefront import CANCELLED, StockError, line_quantities, order_quantities, reserve_stock, take_back
 
 log = logging.getLogger("payments")
 
@@ -208,34 +208,31 @@ def pin_stock_state(db, ns, order):
 
 def release_stock(db, ns, order):
     """Return the reserved stock of `order` exactly once. Returns True if stock was returned by THIS call."""
-    qty = order_variant_quantities(order.items)
     pin_stock_state(db, ns, order)
     if not mark_stock_state(db, ns, order, RELEASED, RESERVED):
         return False
-    V = ns.ProductVariant
-    for vid in sorted(qty):
-        db.session.execute(update(V).where(V.id == vid).values(stock=V.stock + qty[vid]))
+    take_back(db, ns, order_quantities(order.items))
     return True
 
 
 def reserve_again(db, ns, order):
     """Re-reserve a released order: atomic availability check first. Raises StockError (nothing changed by this call)."""
-    qty = order_variant_quantities(order.items)
-    if not qty:
-        raise StockError("Немає позицій з варіантами для автоматичного резервування")
+    if not any(order_quantities(order.items)):
+        raise StockError("Немає позицій для автоматичного резервування")
     pin_stock_state(db, ns, order)
     with db.session.begin_nested():
-        reserve_stock(db, ns, [{"variant_id": k, "quantity": v} for k, v in qty.items()])
+        reserve_stock(db, ns, json.loads(order.items))
         if not mark_stock_state(db, ns, order, RESERVED, RELEASED):
             raise StockError("Резерв уже активний")
 
 
-def all_lines_are_variants(order):
+def all_lines_take_stock(order):
+    """True when every line can be reserved again automatically (a variant, or units of Product.stock)."""
     try:
         items = json.loads(order.items or "[]")
     except (ValueError, TypeError):
         return False
-    return isinstance(items, list) and bool(items) and all(isinstance(i, dict) and isinstance(i.get("variant_id"), int) for i in items)
+    return isinstance(items, list) and bool(items) and all(any(line_quantities([i])) for i in items)
 
 
 # ------------------------------------------------------------------ the single entry point for payment results
@@ -317,7 +314,7 @@ def process_notification(db, ns, order, payload, data_b64=None, source="callback
             record("ignored_final"); return Result("ignored_final")
         cancelled = order.status == CANCELLED or effective_stock_state(order) == RELEASED
         if cancelled:
-            if all_lines_are_variants(order):
+            if all_lines_take_stock(order):
                 try:
                     reserve_again(db, ns, order)
                 except StockError:
@@ -378,11 +375,21 @@ def availability(ns, order):
     lines, ok_all = [], bool(items)
     ids = [i.get("variant_id") for i in items if isinstance(i, dict) and isinstance(i.get("variant_id"), int)]
     stock = {v.id: v for v in V.query.filter(V.id.in_(ids)).all()} if ids else {}
+    need_p = line_quantities(items)[1]
+    plain = {p.id: p for p in ns.Product.query.filter(ns.Product.id.in_(need_p)).all()} if need_p else {}
     for it in items if isinstance(items, list) else []:
         if not isinstance(it, dict):
             continue
         vid, need = it.get("variant_id"), int(it.get("quantity") or 0)
         v = stock.get(vid) if isinstance(vid, int) else None
+        p = plain.get(it.get("id")) if v is None and it.get("stock_from") == "product" else None
+        if p is not None and not p.variants:            # all sizes of such a product share one total
+            have = p.stock or 0
+            good = need > 0 and have >= need_p[p.id]
+            ok_all = ok_all and good
+            lines.append({"name": str(it.get("name") or "?")[:80], "size": it.get("size"), "need": need, "have": have, "ok": good,
+                          "why": None if good else "недостатньо на складі"})
+            continue
         if v is None:
             lines.append({"name": str(it.get("name") or "?")[:80], "size": it.get("size"), "need": need, "have": None, "ok": False,
                           "why": "позиція без варіанта: автоматичне відновлення недоступне"})
@@ -449,7 +456,7 @@ def resolve_conflict(db, ns, order, action, status_fetcher=None, now=None):
             return Resolution("payment_not_successful", 409, f"У LiqPay платіж має статус «{st or '?'}», а не «success»: відновлювати нічого.")
         if currency != CURRENCY or amount is None or amount != money(order.total_price):
             return Resolution("amount_mismatch", 409, "Сума або валюта платежу в LiqPay не збігаються із замовленням.")
-        if not all_lines_are_variants(order):
+        if not all_lines_take_stock(order):
             return Resolution("restore_unavailable", 409, "Замовлення містить позиції без варіантів: автоматичне відновлення недоступне. Зверніться до клієнта або оформіть повернення.")
         try:
             reserve_again(db, ns, order)

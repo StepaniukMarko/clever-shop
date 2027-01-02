@@ -13,6 +13,7 @@ import json
 import urllib.parse
 import re
 import html as html_module
+from sqlalchemy.exc import IntegrityError
 
 # === TRANSLITERATION UTILITY ===
 TRANSLIT_MAP = {
@@ -935,22 +936,36 @@ def quick_order():
     prod = Product.query.get(product_id)
     if not prod:
         return jsonify({'error': 'Товар не знайдено'}), 404
-    lines, error = _build_order_lines([{'id': prod.id, 'variant_id': data.get('variant_id'), 'size': size, 'quantity': 1}]) if prod.managed else (None, None)
+    import order_tokens
+    _token, access_hash, repeatable = order_tokens.token_for_request(
+        app.secret_key, data.get('request_id'), ['quick', name, phone, prod.id, data.get('variant_id'), size])   # this token is never shown
+
+    def repeated():     # the same submission already created an order: answer with that order, take no stock again
+        found = Order.query.filter_by(access_token_hash=access_hash).first() if repeatable else None
+        return jsonify({'success': True, 'order_id': found.id, 'repeated': True}) if found else None
+
+    answer = repeated()
+    if answer:
+        return answer
+    lines, error = _build_order_lines([{'id': prod.id, 'variant_id': data.get('variant_id'), 'size': size, 'quantity': 1}])
     if error:
-        return jsonify({'error': error}), 400
-    if lines is None:   # legacy product: unchanged behaviour
-        lines = [{'id': prod.id, 'name': prod.name, 'price': prod.price, 'quantity': 1, 'size': size}]
+        return repeated() or (jsonify({'error': error}), 400)
     total_q = round(sum(l['price'] * l['quantity'] for l in lines), 2)
-    from catalog.storefront import reserve_stock, StockError
-    order = Order(customer_name=name, customer_phone=phone, customer_email='', delivery='Швидке замовлення - уточнити',
+    from catalog.storefront import reserve_stock, takes_stock, StockError
+    order = Order(access_token_hash=access_hash, customer_name=name, customer_phone=phone, customer_email='', delivery='Швидке замовлення - уточнити',
                   items=json.dumps(lines, ensure_ascii=False), total_price=total_q, status='нове',
-                  payment_method='cod', stock_state=('reserved' if any(l.get('variant_id') for l in lines) else None))
+                  payment_method='cod', stock_state=('reserved' if takes_stock(lines) else None))
     try:
         reserve_stock(db, catalog_ns, lines)
         db.session.add(order)
         db.session.commit()
-    except StockError as e:
-        db.session.rollback()
+    except (StockError, IntegrityError) as e:
+        db.session.rollback()       # a simultaneous twin of this request lost the race: its stock is returned by the rollback
+        answer = repeated()
+        if answer:
+            return answer
+        if not isinstance(e, StockError):
+            raise
         return jsonify({'error': e.message, 'code': 'stock_changed'}), 409
 
     try:
@@ -1017,9 +1032,32 @@ def checkout():
             return jsonify({'error': 'Онлайн-оплата тимчасово недоступна. Оберіть оплату при отриманні або спробуйте пізніше.',
                             'code': 'payment_unavailable'}), 503
 
+        import order_tokens
+        access_token, access_hash, repeatable = order_tokens.token_for_request(
+            app.secret_key, data.get('request_id'),
+            [name, phone, email, delivery, payment_method, data.get('promo_code'), data.get('items')])
+
+        def repeated():
+            """The same submission already created an order (double click, retry after a lost answer): return that order."""
+            found = Order.query.filter_by(access_token_hash=access_hash).first() if repeatable else None
+            if found is None:
+                return None
+            full = sum(l['price'] * l['quantity'] for l in json.loads(found.items))
+            reply = {'success': True, 'order_id': found.id, 'redirect': url_for('order_access', token=access_token), 'repeated': True,
+                     'discount': round(full - found.total_price, 2), 'promo_code': data.get('promo_code') or None}
+            if (found.payment_method == 'online' and found.payment_status in (payments.PENDING, payments.FAILED) and found.status == 'нове'
+                    and found.reserved_until and found.reserved_until > datetime.utcnow()):
+                reply.update(payment_required=True, payment_data=payments.build_checkout(
+                    found, result_url=url_for('order_access', token=access_token, _external=True),
+                    server_url=url_for('payment_callback', order_id=found.id, _external=True), expired_at=found.reserved_until))
+            return jsonify(reply)
+
+        answer = repeated()
+        if answer:
+            return answer
         lines, error = _build_order_lines(data.get('items'))
         if error:
-            return jsonify({'error': error}), 400
+            return repeated() or (jsonify({'error': error}), 400)
         total = round(sum(l['price'] * l['quantity'] for l in lines), 2)
         discount = 0
         promo_code = None
@@ -1036,10 +1074,9 @@ def checkout():
                     promo_code = promo.code
                     promo.current_uses += 1
                 else:
-                    return jsonify({'error': message}), 400
+                    return repeated() or (jsonify({'error': message}), 400)
 
-        import order_tokens
-        access_token, access_hash = order_tokens.new_token()
+        from catalog.storefront import reserve_stock, takes_stock, StockError
         order = Order(
             access_token_hash=access_hash,
             customer_name=name,
@@ -1050,16 +1087,20 @@ def checkout():
             total_price=total,
             status='нове',
             payment_method=payment_method,
-            stock_state=('reserved' if any(l.get('variant_id') for l in lines) else None),
+            stock_state=('reserved' if takes_stock(lines) else None),
             reserved_until=(datetime.utcnow() + timedelta(minutes=payments.reserve_minutes()) if payment_method == 'online' else None),
         )
-        from catalog.storefront import reserve_stock, StockError
         try:
             reserve_stock(db, catalog_ns, lines)        # atomic: stock >= qty inside the UPDATE
             db.session.add(order)
             db.session.commit()                         # order + stock + promo counter commit together
-        except StockError as e:
+        except (StockError, IntegrityError) as e:
             db.session.rollback()
+            answer = repeated()                         # a simultaneous twin of this request created the order first
+            if answer:
+                return answer
+            if not isinstance(e, StockError):
+                raise
             return jsonify({'error': e.message, 'code': 'stock_changed'}), 409
 
         # Award bonus points if user is logged in
@@ -1402,9 +1443,10 @@ def api_products():
 
 @app.route('/api/products/<int:product_id>', methods=['PUT', 'DELETE'])
 def api_product(product_id):
-    product = Product.query.get_or_404(product_id)
     if not is_admin():
+        Product.query.get_or_404(product_id)
         return jsonify({'error': 'Unauthorized'}), 401
+    product = Product.query.filter_by(id=product_id).with_for_update().first_or_404()     # row lock: orders wait, stock is not lost
     if request.method == 'PUT':
         data = request.get_json(silent=True) or {}
         if 'price' in data:
@@ -1422,7 +1464,16 @@ def api_product(product_id):
             ignored = [k for k in ('stock', 'sizes', 'brand') if k in data and data[k] != getattr(product, k)]
         else:
             ignored = []
-            product.stock = data.get('stock', product.stock)
+            if 'stock' in data:
+                try:
+                    new_stock, seen = int(data['stock']), int(data.get('stock_was', product.stock or 0))
+                except (TypeError, ValueError):
+                    return jsonify({'error': 'Залишок має бути цілим числом'}), 400
+                if not 0 <= new_stock <= 1_000_000:
+                    return jsonify({'error': 'Залишок не може бути від\'ємним'}), 400
+                if (product.stock or 0) != seen:        # an order changed it after the form was opened
+                    return jsonify({'error': f'Залишок щойно змінився через замовлення: зараз {product.stock or 0}. Оновіть сторінку й перевірте кількість.'}), 409
+                product.stock = new_stock
             product.brand = data.get('brand', product.brand)
             product.sizes = data.get('sizes', product.sizes)
         product.gender = data.get('gender', product.gender)

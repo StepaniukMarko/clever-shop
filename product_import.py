@@ -18,6 +18,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+from sqlalchemy import func
 
 
 # ============================================================
@@ -431,7 +432,8 @@ def execute_import(
                         existing.sizes = new_size
                     # Accumulate stock (add new stock to existing)
                     if row['stock'] > 0 and not managed:
-                        existing.stock = (existing.stock or 0) + row['stock']
+                        # SQL expression, not read-modify-write: an order placed during the import is not overwritten
+                        existing.stock = func.coalesce(product_model.stock, 0) + row['stock']
                     if row.get('brand') and not managed:
                         existing.brand = row['brand']
                     if row.get('material'):

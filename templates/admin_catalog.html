@@ -153,7 +153,7 @@ function variantsCard(v,p){
     const st=h('input',{type:'number',min:0,value:x.stock,'aria-label':'Залишок'}), pr=h('input',{type:'number',min:0.01,step:'0.01',value:x.price_override??'',placeholder:'базова','aria-label':'Ціна варіанта'});
     const ia=h('input',{type:'checkbox',checked:x.is_active,'aria-label':'Активний'});
     return h('tr',{},h('td',{},x.size||'—'),h('td',{},lScale?(x.length||'—'):null),h('td',{},x.color||'—'),h('td',{},st),h('td',{},pr),h('td',{class:'muted'},money(x.effective_price)),h('td',{},ia),
-      h('td',{},h('button',{class:'b s',onclick:()=>act(async()=>{await api('PUT','/variants/'+x.id,{stock:+st.value,price_override:pr.value===''?null:pr.value,is_active:ia.checked});await openProduct($('#view'),p.id);},'Збережено')},'Зберегти'),' ',
+      h('td',{},h('button',{class:'b s',onclick:()=>act(async()=>{await api('PUT','/variants/'+x.id,{...(+st.value===x.stock?{}:{stock:+st.value,stock_was:x.stock}),price_override:pr.value===''?null:pr.value,is_active:ia.checked});await openProduct($('#view'),p.id);},'Збережено')},'Зберегти'),' ',
         h('button',{class:'d b s',onclick:()=>{if(confirm('Видалити варіант?'))act(async()=>{await api('DELETE','/variants/'+x.id);await openProduct($('#view'),p.id);},'Видалено');}},'×')));
   });
   return h('div',{class:'card'},h('h2',{},'Варіанти ('+p.variants.length+')'),

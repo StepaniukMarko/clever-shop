@@ -43,7 +43,7 @@
 {% if images %}<dialog class="lbx" id="lbx" aria-label="Фото товару"><button type="button" class="lb x" data-close>Закрити ✕</button><button type="button" class="nv l" data-d="-1" aria-label="Попереднє фото">←</button><div class="fr"><img alt="{{ product.name }}"></div><button type="button" class="nv r" data-d="1" aria-label="Наступне фото">→</button></dialog>{% endif %}
 {% endblock %}
 {% block scripts %}
-<script>window.PROD = {{ {"id": product.id, "name": product.name, "brand": bn, "price": av.price, "image": images[0]|ensure_https if images else "", "images": images|map('ensure_https')|list, "kind": garment_kind(product), "url": url, "managed": product.managed, "needs_size": product.get_sizes_with_stock()|length > 0}|tojson }};
+<script>window.PROD = {{ {"id": product.id, "name": product.name, "brand": bn, "price": av.price, "image": images[0]|ensure_https if images else "", "images": images|map('ensure_https')|list, "kind": garment_kind(product), "url": url, "managed": product.managed, "needs_size": product.get_sizes_with_stock()|length > 0, "stock": av.total}|tojson }};
 window.PV = { variants: {{ variants|tojson }}, selected: null };</script>
 <script src="{{ url_for('static', filename='ua-phone.js') }}?v=1"></script>
 <script src="{{ url_for('static', filename='v3/js/product.js') }}?v={{ v3_rev }}"></script>

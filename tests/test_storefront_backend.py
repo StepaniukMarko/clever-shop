@@ -297,12 +297,12 @@ def test_variant_id_on_legacy_product_is_rejected_and_unknown_variant_too(client
     assert checkout(client, [{"id": pid, "variant_id": True, "quantity": 1}]).status_code == 400
 
 
-def test_legacy_product_checkout_still_works_and_legacy_stock_unchanged(client, make_product):
+def test_legacy_product_checkout_still_works_and_takes_units_from_the_total(client, make_product):
     pid = make_product(price=2200, sizes="S:0,M:1,L:1")
     assert checkout(client, [{"id": pid, "quantity": 2, "size": "M"}]).status_code == 200
     assert checkout(client, [{"id": pid, "quantity": 1, "size": "S"}]).status_code == 400
     with shop.app.app_context():
-        assert db.session.get(shop.Product, pid).stock == 5                            # documented legacy behaviour
+        assert db.session.get(shop.Product, pid).stock == 3                            # 5 - 2; the rejected line took nothing (see test_oversell.py)
 
 
 def test_stock_failure_rolls_back_order_and_promo(client, tee, monkeypatch):
@@ -373,7 +373,7 @@ def test_quick_order_variant_rules(client, tee):
     assert client.post("/api/quick-order", json={**body, "variant_id": vl}).status_code == 400
 
 
-def test_quick_order_legacy_product_unchanged(client, make_product):
+def test_quick_order_legacy_product_still_works(client, make_product):
     pid = make_product(price=900, sizes="M")
     assert client.post("/api/quick-order", json={"name": "S", "phone": PHONE, "product_id": pid, "size": "M"}).status_code == 200
 

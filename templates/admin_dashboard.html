@@ -163,11 +163,13 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-edit]');if
 function editProduct(p){
   for(const k of ['id','name','price','stock','brand','sizes'])el('edit-'+k).value=p[k];
   for(const k of ['gender','type']){const s=el('edit-'+k);if(![...s.options].some(o=>o.value===p[k]))s.add(new Option(p[k],p[k]));s.value=p[k]}
-  for(const k of ['stock','brand','sizes'])el('edit-'+k).disabled=p.managed;
+  for(const k of ['stock','brand','sizes'])el('edit-'+k).disabled=p.managed;el('edit-stock').dataset.was=p.stock;
   el('edit-managed').hidden=!p.managed;el('edit-modal').showModal()}
 function closeEditModal(){el('edit-modal').close()}
+/* sent only when the number was edited, with the number that was shown: an order placed meanwhile is never overwritten */
+function stockChange(){const s=parseInt(el('edit-stock').value)||0,w=+el('edit-stock').dataset.was;return s===w?{}:{stock:s,stock_was:w}}
 function submitEditProduct(e){e.preventDefault();busy(el('edit-submit-btn'),'Збереження…',async()=>{
-  await api('/api/products/'+el('edit-id').value,'PUT',{name:el('edit-name').value,price:parseFloat(el('edit-price').value),stock:parseInt(el('edit-stock').value)||0,brand:el('edit-brand').value,sizes:el('edit-sizes').value,gender:el('edit-gender').value,type:el('edit-type').value});location.reload()})}
+  await api('/api/products/'+el('edit-id').value,'PUT',{name:el('edit-name').value,price:parseFloat(el('edit-price').value),...stockChange(),brand:el('edit-brand').value,sizes:el('edit-sizes').value,gender:el('edit-gender').value,type:el('edit-type').value});location.reload()})}
 
 /* ---------- add product: photos and sizes ---------- */
 let parsedImages=[];

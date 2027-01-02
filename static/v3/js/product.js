@@ -16,7 +16,7 @@ $$('dialog').forEach(d=>d.addEventListener('click',e=>{if(e.target===d||e.target
 // ---------- size / colour
 const price=()=>window.PV.selected?window.PV.selected.price:P.price;
 function paint(){const sel=window.PV.selected,t=fmt(price());if(sel||!P.managed){if($('#pv-price')&&sel)$('#pv-price').textContent=t;if($('#pv-price-sticky')&&sel)$('#pv-price-sticky').textContent=t}
-const max=sel?Math.min(10,sel.stock):10;qty=Math.max(1,Math.min(qty,max));if($('#qv')){$('#qv').textContent=qty;$('#ap').textContent=fmt(price()*qty);$('#qp').disabled=qty>=max;$('#qm').disabled=qty<2}}
+const max=sel?Math.min(10,sel.stock):P.managed?10:Math.max(1,Math.min(10,P.stock));qty=Math.max(1,Math.min(qty,max));if($('#qv')){$('#qv').textContent=qty;$('#ap').textContent=fmt(price()*qty);$('#qp').disabled=qty>=max;$('#qm').disabled=qty<2}}
 const radio=(box,make)=>{box.addEventListener('keydown',e=>{const d={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];if(!d)return;e.preventDefault();const b=$$('button:not(:disabled)',box),i=b.indexOf(document.activeElement);b[(i+d+b.length)%b.length].focus()})};
 const notify=$('#ntf');function ask(label){if(!notify)return;$('#ntfs').textContent=label;notify.dataset.size=label;notify.hidden=false;$('#ntfc').focus()}
 const root=$('#pv-root');
@@ -36,12 +36,13 @@ function shake(){toast(need);const z=$('.szs:not([hidden])');if(z){if(A)gsap.fro
 if($('#addb')){$('#qm').onclick=()=>{qty--;paint()};$('#qp').onclick=()=>{qty++;paint()};
 const add=from=>{const i=pick();i?Cart.add(i,qty,from):shake()};$('#addb').onclick=e=>add(e.currentTarget);$('#sabb').onclick=e=>add(e.currentTarget);
 if(HAS)ScrollTrigger.create({trigger:'#addb',start:'bottom top',onEnter:()=>$('#sab').classList.add('on'),onLeaveBack:()=>$('#sab').classList.remove('on')});paint()}
+const rid=requestId();
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json().catch(()=>({})).then(j=>{if(!r.ok)throw Object.assign(new Error(j.error||(r.status===429?'Забагато спроб. Зачекайте хвилину.':'Не вдалося. Спробуйте пізніше.')),{status:r.status});return j}));
 // ---------- quick order
 const qd=$('#qod');if(qd){const f=$('#qof'),ph=$('#qop'),er=$('.er',f);ph.addEventListener('focus',()=>{if(!ph.value)ph.value='+380 '});ph.addEventListener('input',()=>{ph.value=UAPhone.format(ph.value)});
 $('#q1').onclick=()=>{const i=pick();if(!i)return shake();er.textContent='';$('#qosel').textContent=[P.name,i.color,i.size&&'розмір '+i.size,fmt(i.price)].filter(Boolean).join(' · ');qd.showModal()};
 f.onsubmit=e=>{e.preventDefault();const i=pick(),tel='+'+ph.value.replace(/\D/g,''),b=$('.btn:not(.o)',f);if(!/^\+380\d{9}$/.test(tel)){er.textContent='Вкажіть повний номер телефону';ph.focus();return}b.disabled=true;er.textContent='';
-post('/api/quick-order',{product_id:P.id,name:f.name.value.trim(),phone:tel,size:i.size||'',variant_id:i.variant_id||undefined}).then(r=>{f.innerHTML='<h2>Замовлення №'+esc(r.order_id)+' прийнято</h2><p>Менеджер зателефонує вам, щоб підтвердити деталі.</p><div class="dlb"><button type="button" class="btn" data-close>Добре</button></div>'}).catch(x=>{er.textContent=x.message;b.disabled=false})}}
+post('/api/quick-order',{request_id:rid,product_id:P.id,name:f.name.value.trim(),phone:tel,size:i.size||'',variant_id:i.variant_id||undefined}).then(r=>{f.innerHTML='<h2>Замовлення №'+esc(r.order_id)+' прийнято</h2><p>Менеджер зателефонує вам, щоб підтвердити деталі.</p><div class="dlb"><button type="button" class="btn" data-close>Добре</button></div>'}).catch(x=>{er.textContent=x.message;b.disabled=false})}}
 // ---------- notify about a size
 if(notify)notify.onsubmit=e=>{e.preventDefault();const c=$('#ntfc'),s=$('[role=status]',notify);post('/api/notify',{product_id:P.id,size:notify.dataset.size,contact:c.value.trim().replace(/^\+380[\s\d]+$/,x=>x.replace(/\s/g,''))}).then(r=>{s.textContent=r.message;c.value=''}).catch(x=>{s.textContent=x.message})};
 // ---------- reviews: text written by customers is always inserted as TEXT, never as HTML

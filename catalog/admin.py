@@ -571,7 +571,12 @@ def register_admin(app, db, M):
                 get_or_404(M.Color, cid, "Колір")
             v.color_id = cid
         if "stock" in d:
-            v.stock = integer(d, "stock", 0, 1_000_000, required=True)
+            new = integer(d, "stock", 0, 1_000_000, required=True)
+            if "stock_was" in d and not creating:       # the number the administrator saw when typing
+                current = M.ProductVariant.query.filter_by(id=v.id).populate_existing().with_for_update().one().stock
+                if current != integer(d, "stock_was", 0, 1_000_000, required=True):
+                    raise ApiError("Залишок щойно змінився через замовлення: зараз %d. Оновіть сторінку й перевірте кількість." % current, 409)
+            v.stock = new
         if "price_override" in d:
             pr = money(d, "price_override")
             v.price_override = pr                      # None -> fall back to Product.price

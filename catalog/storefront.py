@@ -1,7 +1,8 @@
 """Storefront logic: variant-aware availability, server-side catalog filters, order reservation.
 
-Legacy rule (products WITHOUT any variant row): behave exactly as before -- available iff Product.stock > 0,
-sizes come from the legacy `sizes` string. Nothing is invented for them.
+Legacy rule (products WITHOUT any variant row): available iff Product.stock > 0, sizes come from the legacy `sizes` string.
+Their only known quantity is the TOTAL `Product.stock`, so an order takes its units from that total (across all sizes): the total
+is never oversold, but a single size can be, because the legacy data does not say how many units each size has.
 Managed rule (product has >=1 variant): only active variants with stock > 0 are available; legacy fields are ignored.
 """
 import json
@@ -298,44 +299,82 @@ def build_lines(M, raw_items):
         else:
             if vid is not None:
                 return None, "Варіант недоступний для «%s»" % product.name
+            have = product.stock or 0
+            if have <= 0:
+                return None, "Немає в наявності: «%s»" % product.name
             sizes = product.get_sizes_with_stock()
             if sizes:
                 if size not in {s for s, in_stock in sizes if in_stock}:
                     return None, "Розмір недоступний для «%s»" % product.name
             else:
                 size = ""
+            if sum(q for (p_, v_, _), q in merged.items() if p_ == pid and v_ is None) > have:      # all sizes share one total
+                return None, "Недостатньо на складі: «%s» (доступно %d)" % (product.name, have)
+            # stock_from marks that these units were taken from Product.stock. Orders made before this rule have no mark and
+            # never took anything, so cancelling them must not add stock.
             lines.append({"id": product.id, "name": product.name, "brand": product.brand or "", "sku": product.sku or "",
-                          "price": float(product.price), "quantity": qty, "size": size})
+                          "price": float(product.price), "quantity": qty, "size": size, "stock_from": "product"})
     return lines, None
 
 
 def reserve_stock(db, M, lines):
     """Atomic decrement inside the caller's transaction. `stock >= qty` is part of the UPDATE, so concurrent
-    buyers serialise on the row lock and the loser gets rowcount 0. Raises StockError (caller rolls back)."""
-    need = {}
-    for l in lines:
-        if l.get("variant_id"):
-            need[l["variant_id"]] = need.get(l["variant_id"], 0) + l["quantity"]
-    V = M.ProductVariant
+    buyers serialise on the row lock and the loser gets rowcount 0. Raises StockError (caller rolls back).
+    Lock order is always variants by id, then products by id (the same in take_back): no deadlocks."""
+    need, need_p = line_quantities(lines)
+    if any(n < 1 for n in (*need.values(), *need_p.values())):
+        raise StockError("Некоректна кількість")
+    V, P = M.ProductVariant, M.Product
     for vid in sorted(need):                                        # fixed order -> no deadlocks
         res = db.session.execute(update(V).where(V.id == vid, V.is_active.is_(True), V.stock >= need[vid])
                                  .values(stock=V.stock - need[vid]))
         if res.rowcount != 1:
             raise StockError("Товар щойно розпродано або кількість змінилась. Оновіть кошик.")
+    for pid in sorted(need_p):
+        # "no variants" is checked again here: if the product got variants meanwhile, its old total no longer counts
+        res = db.session.execute(update(P).where(P.id == pid, P.stock >= need_p[pid], ~exists().where(V.product_id == P.id))
+                                 .values(stock=P.stock - need_p[pid]).execution_options(synchronize_session=False))
+        if res.rowcount != 1:
+            raise StockError("Товар щойно розпродано або кількість змінилась. Оновіть кошик.")
 
 
-def order_variant_quantities(order_items_json):
-    out = {}
+def take_back(db, M, qty):
+    """Return units taken by reserve_stock. The caller guarantees "once" (atomic flag on the order)."""
+    need, need_p = qty
+    V, P = M.ProductVariant, M.Product
+    for vid in sorted(need):
+        db.session.execute(update(V).where(V.id == vid).values(stock=V.stock + need[vid]))
+    for pid in sorted(need_p):
+        db.session.execute(update(P).where(P.id == pid).values(stock=func.coalesce(P.stock, 0) + need_p[pid])
+                           .execution_options(synchronize_session=False))
+
+
+def _int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def line_quantities(lines):
+    """-> ({variant id: units}, {product id: units taken from Product.stock}). Lines that took no stock are skipped."""
+    by_variant, by_product = {}, {}
+    for it in lines if isinstance(lines, list) else []:
+        if not isinstance(it, dict) or not _int(it.get("quantity")):
+            continue
+        if _int(it.get("variant_id")):
+            by_variant[it["variant_id"]] = by_variant.get(it["variant_id"], 0) + it["quantity"]
+        elif it.get("stock_from") == "product" and _int(it.get("id")):
+            by_product[it["id"]] = by_product.get(it["id"], 0) + it["quantity"]
+    return by_variant, by_product
+
+
+def order_quantities(order_items_json):
     try:
-        items = json.loads(order_items_json or "[]")
+        return line_quantities(json.loads(order_items_json or "[]"))
     except (ValueError, TypeError):
-        return out
-    if not isinstance(items, list):
-        return out
-    for it in items:
-        if isinstance(it, dict) and isinstance(it.get("variant_id"), int) and isinstance(it.get("quantity"), int):
-            out[it["variant_id"]] = out.get(it["variant_id"], 0) + it["quantity"]
-    return out
+        return {}, {}
+
+
+def takes_stock(lines):
+    return any(line_quantities(lines))
 
 
 CANCELLED = "скасовано"
@@ -344,10 +383,9 @@ CANCELLED = "скасовано"
 def apply_status_change(db, M, order, new_status):
     """Stock is reserved iff order.stock_state == 'reserved' (rows older than Phase 2D: iff status != cancelled).
     The flag is flipped with an atomic compare-and-set, so the stock of one order is returned / taken exactly once,
-    even if two requests race. Legacy orders (no variant_id lines) are unaffected."""
+    even if two requests race. Old orders whose lines never took stock are unaffected."""
     import payments
-    qty = order_variant_quantities(order.items)
-    if qty:
+    if any(order_quantities(order.items)):
         payments.pin_stock_state(db, M, order)
         if new_status == CANCELLED:
             payments.release_stock(db, M, order)

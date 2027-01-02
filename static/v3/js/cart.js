@@ -1,5 +1,7 @@
 /* CLEVER V3 · cart (persisted, re-priced by the server), wishlist, recently viewed, drawer, toast, search, newsletter */
 const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+/* random id of one order form: if the same submission arrives twice, the server returns the first order instead of a second one */
+const requestId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 const fire=n=>document.dispatchEvent(new CustomEvent(n));
 /* The browser cart is only a list of wishes: id, variant, size, quantity. Prices shown here come from /api/cart/validate; the order itself
    is calculated by the server from the database. Storage key and item format are the same as before V3, so existing carts survive. */
