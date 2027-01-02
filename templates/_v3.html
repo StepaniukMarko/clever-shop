@@ -1,0 +1,36 @@
+{# CLEVER V3 building blocks. Import with context: {% import '_v3.html' as v3 with context %} #}
+{% macro money(v) %}{{ "{:,.0f}".format(v).replace(",", " ") }} грн{% endmacro %}
+
+{% macro garment(kind, detail=False) %}<svg viewBox="0 0 300 400" aria-hidden="true">{% if not detail %}<ellipse cx="150" cy="346" rx="90" ry="6" fill="#000" opacity=".28"/>{% endif %}<use href="{{ url_for('static', filename='v3/garments.svg') }}#{{ kind }}" width="300" height="400"{% if detail %} transform="translate(-345,-95) scale(3.3)"{% else %} transform="translate(0,-4)"{% endif %}/></svg>{% endmacro %}
+
+{# view: 0 = photo 1 (photo 2 on hover) or silhouette; 1 = close-up; 2 = label. A real photo always replaces the placeholder. #}
+{% macro ph(p, cls='', view=0, photo=None, hover=None, eager=False) %}
+{%- set kind = garment_kind(p) -%}
+<div class="ph {{ cls }}{% if photo %} has{% endif %}" data-t="{{ p.id % 3 }}" data-v="{{ view }}"{% if not photo %} role="img" aria-label="{{ p.name }}: фото буде додано"{% endif %}><i class="gp"></i><i class="vg"></i>
+{%- if view == 1 %}<div class="lyr l1"><i class="gp"></i>{{ garment(kind, True) }}</div>
+{%- elif view == 2 %}<div class="lyr l0"><svg viewBox="0 0 300 400" aria-hidden="true"><rect x="38" y="120" width="224" height="170" fill="none" stroke="#ffffff55"/><path d="M38 120h40" stroke="#39B526" stroke-width="1.6"/><text x="150" y="180" text-anchor="middle" font-size="22" font-weight="800">CLEVER</text><text x="150" y="200" text-anchor="middle" class="t2">SMART WEAR</text><text x="150" y="246" text-anchor="middle" class="t3">{{ (brand_name(p) or 'CLEVER')|upper|truncate(24, True, '…') }}</text></svg></div>
+{%- else %}<div class="lyr l0">{{ garment(kind) }}</div>{% if not photo and 'sm' not in cls %}<div class="lyr l1"><i class="gp"></i>{{ garment(kind, True) }}</div>{% endif %}{% endif -%}
+<span class="br"><b></b>CLEVER</span><span class="no">№{{ p.id }}</span><span class="bt">Фото буде додано</span>
+{%- if photo %}<img src="{{ photo|ensure_https }}" alt="{{ p.name }}" {% if eager %}fetchpriority="high"{% else %}loading="lazy"{% endif %} decoding="async">{% if hover %}<img class="h2i" src="{{ hover|ensure_https }}" alt="" loading="lazy" decoding="async">{% endif %}{% endif -%}
+<i class="sh"></i></div>
+{%- endmacro %}
+
+{% macro card(p) %}
+{%- set av = p.availability -%}{%- set imgs = p.get_images() -%}{%- set u = url_for('product', slug_or_id=p.slug or p.id) -%}{%- set qs = quick_sizes(p) -%}{%- set bn = brand_name(p) -%}
+<article class="card{% if av.state == 'out' %} is-out{% endif %}" data-product-id="{{ p.id }}">
+<div class="in"><a class="pl" href="{{ u }}" aria-label="{{ bn }} {{ p.name }}"><div class="tl">{{ ph(p, photo=imgs[0] if imgs, hover=imgs[1] if imgs|length > 1) }}</div></a>
+<button class="wl" type="button" data-wish="{{ p.id }}" aria-pressed="false" aria-label="В обране: {{ p.name }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.2 12.9a5 5 0 0 1 7.1-7.1l.7.7.7-.7a5 5 0 0 1 7.1 7.1z"/></svg></button>
+{% if av.state != 'out' %}<div class="qa" role="group" aria-label="Швидке додавання в кошик">{% if qs %}{% for s in qs %}<button type="button" data-add='{{ {"id": p.id, "variant_id": s.variant_id, "size": s.label, "color": s.color, "price": s.price, "name": p.name, "brand": bn, "image": imgs[0] if imgs else "", "kind": garment_kind(p), "url": u}|tojson|forceescape }}' aria-label="Додати в кошик, розмір {{ s.label }}">{{ s.label }}</button>{% endfor %}{% else %}<a href="{{ u }}">Обрати розмір</a>{% endif %}</div>{% endif %}</div>
+<div class="m"><div>{% if bn %}<div class="br lb">{{ bn }}</div>{% endif %}<h3><a href="{{ u }}">{{ p.name }}</a></h3></div><div class="pr">{% if av.price_from %}від {% endif %}{{ money(av.price) }}</div></div>
+<div class="s">{% set szs = p.card_sizes %}<span class="card-sizes" aria-label="Розміри">{% for label, ok in szs[:7] %}<span class="{% if not ok %}is-off{% endif %}">{{ label }}</span>{% endfor %}{% if szs|length > 7 %}<span>+{{ szs|length - 7 }}</span>{% endif %}</span><span class="st card-stock--{{ av.state }}">{% if av.state == 'out' %}Немає в наявності{% elif av.state == 'low' %}Залишилось мало{% else %}В наявності{% endif %}</span></div>
+</article>
+{%- endmacro %}
+
+{% macro head(eyebrow, title, text='') %}<div class="pt"><span class="lb g">{{ eyebrow }}</span><h1 data-split>{{ title }}</h1>{% if text %}<p data-r>{{ text }}</p>{% endif %}{{ caller() if caller }}</div>{% endmacro %}
+
+{% macro faq() %}<div class="faq" id="faq" data-r>
+<details><summary>Як переконатися, що товар оригінальний?</summary><p>Замовляємо товари в офіційних онлайн-магазинах Європи. Кожен товар має оригінальні бірки та QR-коди. За запитом надаємо чек від постачальника.</p></details>
+<details><summary>Скільки коштує доставка?</summary><p>Новою Поштою за її тарифами. При замовленні від 5 000 грн — безкоштовно.</p></details>
+<details><summary>Чи можна повернути або обміняти товар?</summary><p>Так, протягом 14 днів. Товар має бути в оригінальному стані з усіма бірками. Докладніше — на сторінці <a class="lk" href="/returns">обміну та повернення</a>.</p></details>
+<details><summary>Які способи оплати?</summary><p>Онлайн карткою через LiqPay або при отриманні на пошті (накладений платіж).</p></details>
+<details><summary>Чи надсилаєте фото товару перед відправкою?</summary><p>Так. Перед відправкою фотографуємо замовлення і надсилаємо в Telegram.</p></details></div>{% endmacro %}

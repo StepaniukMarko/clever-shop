@@ -1,57 +1,6 @@
 {% extends "base.html" %}
-
-{% block title %}Вхід - Clever{% endblock %}
-
-{% block content %}
-<div class="auth-container">
-    <div class="auth-card">
-        <div class="auth-header">
-            <h1>Вхід в акаунт</h1>
-            <p>Увійдіть, щоб переглянути замовлення та список бажань</p>
-        </div>
-        
-        {% if request.args.get('redirect') %}
-        <div class="info-card" style="background:#DBEAFE;border-color:#BFDBFE;margin-bottom:1.5rem;">
-            <p style="margin:0;color:#1E40AF;">ℹ️ Щоб залишити відгук, потрібно увійти в акаунт</p>
-        </div>
-        {% endif %}
-        
-        {% if error %}
-        <div class="info-card" style="background:#FEE2E2;border-color:#FECACA;margin-bottom:1.5rem;">
-            <p style="margin:0;color:#DC2626;">{{ error }}</p>
-        </div>
-        {% endif %}
-        
-        <form method="POST" class="auth-form" novalidate>
-            <div class="form-group" id="fg-login-email">
-                <label>Email</label>
-                <div class="input-with-toggle">
-                    <input type="email" name="email" required placeholder="email@example.com" autocomplete="email">
-                </div>
-                <span class="field-error" id="err-login-email"></span>
-            </div>
-            <div class="form-group" id="fg-login-pass">
-                <label>Пароль</label>
-                <div class="input-with-toggle">
-                    <input type="password" id="login-password" name="password" required placeholder="••••••••" autocomplete="current-password">
-                    <button type="button" class="toggle-pwd-btn" onclick="togglePwd('login-password', this)" aria-label="Показати пароль">👁️</button>
-                </div>
-                <span class="field-error" id="err-login-pass"></span>
-            </div>
-            <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Увійти</button>
-        </form>
-        
-        <div class="auth-footer">
-            <p>Немає акаунту? <a href="/register">Зареєструватися</a></p>
-        </div>
-    </div>
-</div>
-
-<script>
-function togglePwd(inputId, btn) {
-    var input = document.getElementById(inputId);
-    if (input.type === 'password') { input.type = 'text'; btn.textContent = '🙈'; }
-    else { input.type = 'password'; btn.textContent = '👁️'; }
-}
-</script>
-{% endblock %}
+{% import '_v3.html' as v3 with context %}
+{% block title %}Вхід — CLEVER Smart Wear{% endblock %}
+{% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block content %}{{ v3.head('Акаунт', 'Вхід') }}
+<div class="w2"><form method="post" class="auth"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% if error %}<p class="er on" role="alert">{{ error }}</p>{% endif %}<label for="e">Email</label><input id="e" type="email" name="email" required maxlength="200" autocomplete="email"><label for="p">Пароль</label><input id="p" type="password" name="password" required autocomplete="current-password"><button class="btn f">Увійти</button><p>Немає акаунту? <a class="lk" href="/register">Зареєструватися</a></p></form></div>{% endblock %}

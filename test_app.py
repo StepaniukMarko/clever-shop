@@ -174,7 +174,7 @@ def test_templates():
     try:
         templates = [
             'base.html',
-            'index.html',
+            'home.html',
             'product.html',
             'checkout.html',
             'login.html',
@@ -208,8 +208,8 @@ def test_static_files():
     print("🧪 Тест 8: Перевірка статичних файлів...")
     try:
         static_files = [
-            'static/style.css',
-            'static/script.js',
+            'static/v3/styles.css',
+            'static/v3/js/cart.js',
             'static/robots.txt',
             'static/manifest.json',
             'static/sw.js',

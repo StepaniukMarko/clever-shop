@@ -2,15 +2,18 @@ import requests
 import os
 from flask import Flask, render_template, request, jsonify, redirect, url_for, session
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime
+from flask_migrate import Migrate
+from datetime import datetime, timedelta
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
 import base64
 import hashlib
+import secrets
 import json
 import urllib.parse
 import re
 import html as html_module
+from sqlalchemy.exc import IntegrityError
 
 # === TRANSLITERATION UTILITY ===
 TRANSLIT_MAP = {
@@ -143,6 +146,37 @@ except ImportError:
 
 app = Flask(__name__, template_folder='templates', static_folder='static', static_url_path='/static')
 
+
+def _proxy_hops(environ=None):
+    """How many reverse proxies in FRONT of the app we trust (env TRUSTED_PROXY_HOPS, 0-3, default 0 = trust none).
+    Without this, behind a platform proxy every visitor shares the proxy's IP (one rate-limit bucket for the whole shop) and
+    external URLs (LiqPay result_url/server_url) are built as http://. Never enable it without a real proxy: clients could then
+    spoof X-Forwarded-For."""
+    try:
+        n = int((environ if environ is not None else os.environ).get("TRUSTED_PROXY_HOPS", "0"))
+    except (TypeError, ValueError):
+        n = 0
+    return max(0, min(n, 3))
+
+
+def _wrap_proxy(flask_app, hops):
+    if hops:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=hops, x_proto=hops, x_host=hops)
+    return flask_app
+
+
+_wrap_proxy(app, _proxy_hops())
+
+
+def _default_limits(environ=None):
+    """Global per-IP limits for routes WITHOUT their own limit (pages, catalog, cart checks). The former 50/hour + 200/day let one
+    visitor (or, behind an untrusted proxy, ALL visitors) lock the shop out after 50 page views. Sensitive routes keep their
+    own strict limits (admin login 5/min, checkout 10/min, order page 60/min ...). Override: RATELIMIT_DEFAULT="3000 per day;600 per hour"."""
+    raw = (environ if environ is not None else os.environ).get("RATELIMIT_DEFAULT")
+    parts = [x.strip() for x in (raw or "").split(";") if x.strip()]
+    return parts or ["3000 per day", "600 per hour"]
+
 # Register Jinja2 template filters
 app.jinja_env.filters['render_rich_description'] = render_rich_description
 
@@ -162,14 +196,29 @@ else:
     os.makedirs(instance_path, exist_ok=True)
     app.config['SQLALCHEMY_DATABASE_URI'] = f'sqlite:///{os.path.join(instance_path, "shop.db")}'
 
-SECRET_KEY = os.environ.get('SECRET_KEY', '51870c0f00da27c6dd6d867835679acab0d9dfce4ec416976cb34e66fa438dae')
+# APP_ENV: 'production' (default, fail-closed) | 'development' | 'testing'
+APP_ENV = os.environ.get('APP_ENV', 'production').strip().lower()
+SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY:
+    if APP_ENV in ('development', 'testing'):
+        import secrets as _secrets
+        SECRET_KEY = _secrets.token_hex(32)
+        print("WARNING: SECRET_KEY is not set; using a random per-process key (development only, sessions reset on restart).")
+    else:
+        raise RuntimeError("SECRET_KEY environment variable is required (APP_ENV=%s). "
+                           "Generate one with: python -c \"import secrets;print(secrets.token_hex(32))\"" % APP_ENV)
 app.config['SECRET_KEY'] = SECRET_KEY
 app.config['UPLOAD_FOLDER'] = os.path.join(os.path.abspath(os.path.dirname(__file__)), 'static', 'uploads')
 app.config['WTF_CSRF_ENABLED'] = csrf_available
 app.config['WTF_CSRF_TIME_LIMIT'] = None
+# Phase 2F: session cookie is never readable by scripts, never sent with cross-site POST/iframe/fetch, and outside local
+# development/tests it is only ever sent over HTTPS (fail-closed: an unknown APP_ENV counts as production).
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
+                  SESSION_COOKIE_SECURE=APP_ENV not in ('development', 'testing'))
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 
 db = SQLAlchemy(app)
+migrate = Migrate(app, db, directory=os.path.join(os.path.abspath(os.path.dirname(__file__)), 'migrations'))
 
 # Ініціалізація CSRF якщо доступний
 if csrf_available:
@@ -186,7 +235,7 @@ if limiter_available:
     limiter = Limiter(
         app=app,
         key_func=get_remote_address,
-        default_limits=["200 per day", "50 per hour"],
+        default_limits=_default_limits(),
         storage_uri="memory://"
     )
 else:
@@ -204,7 +253,19 @@ else:
 class Category(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(100), nullable=False)
+    # --- catalog phase 1 (all additive; legacy rows stay valid) ---
+    parent_id = db.Column(db.Integer, db.ForeignKey('category.id', ondelete='RESTRICT'), nullable=True, index=True)
+    slug = db.Column(db.String(120), nullable=True)
+    name_key = db.Column(db.String(120), nullable=True)
+    position = db.Column(db.Integer, nullable=False, default=0, server_default='0')
+    is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.text('true'))
+    size_scale_id = db.Column(db.Integer, db.ForeignKey('size_scale.id', ondelete='RESTRICT'), nullable=True)
+    length_scale_id = db.Column(db.Integer, db.ForeignKey('size_scale.id', ondelete='RESTRICT'), nullable=True)
     products = db.relationship('Product', backref='category', lazy=True)
+    children = db.relationship('Category', backref=db.backref('parent', remote_side=[id]),
+                               order_by='Category.position', passive_deletes='all')
+    size_scale = db.relationship('SizeScale', foreign_keys=[size_scale_id])
+    length_scale = db.relationship('SizeScale', foreign_keys=[length_scale_id])
 
 class Product(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -226,6 +287,11 @@ class Product(db.Model):
     country = db.Column(db.String(100), default='')
     slug = db.Column(db.String(300), unique=True, nullable=True, index=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # --- catalog phase 1 (additive). `stock`, `sizes`, `brand`, `material`, `color` above stay untouched. ---
+    brand_id = db.Column(db.Integer, db.ForeignKey('brand.id', ondelete='RESTRICT'), nullable=True, index=True)
+    material_id = db.Column(db.Integer, db.ForeignKey('material.id', ondelete='RESTRICT'), nullable=True, index=True)
+    legacy_stock = db.Column(db.Integer, nullable=True)   # frozen snapshot of `stock` taken by the migration
+    legacy_sizes = db.Column(db.Text, nullable=True)      # frozen snapshot of `sizes` taken by the migration
 
     def generate_slug(self):
         """Generate URL slug from product name using Ukrainian transliteration."""
@@ -234,7 +300,44 @@ class Product(db.Model):
             base_slug = f'product-{self.id}'
         return base_slug
 
+    # ---- catalog phase 2B: gallery- and variant-aware accessors (legacy fields stay the fallback) ----
+    def gallery_urls(self):
+        return [i.url for i in sorted(self.gallery, key=lambda i: (not i.is_primary, i.position, i.id))]
+
+    @property
+    def main_image(self):
+        g = self.gallery_urls()
+        return g[0] if g else (self.image_url or '')
+
+    @property
+    def managed(self):
+        return bool(self.variants)
+
+    @property
+    def availability(self):
+        from catalog.storefront import availability
+        return availability(self)
+
+    @property
+    def is_available(self):
+        return self.availability['state'] != 'out'
+
+    @property
+    def card_sizes(self):
+        """[(label, in_stock)] for the product card. Variants: distinct sizes; legacy: parsed `sizes` field."""
+        if self.variants:
+            seen = {}
+            for v in sorted([v for v in self.variants if v.is_active], key=lambda v: ((v.size_value.position if v.size_value else 0), v.id)):
+                label = v.size_value.label if v.size_value else ''
+                if label:
+                    seen[label] = seen.get(label, False) or v.stock > 0
+            return list(seen.items())
+        return self.get_sizes_with_stock() if (self.stock or 0) > 0 else [(s, False) for s, _ in self.get_sizes_with_stock()]
+
     def get_images(self):
+        g = self.gallery_urls()
+        if g:
+            return g
         imgs = []
         if self.image_url:
             imgs.append(self.image_url)
@@ -259,6 +362,13 @@ class Product(db.Model):
                 result.append((part, True))
         return result
 
+from catalog.models import define_models, attach_category_indexes  # noqa: E402
+catalog_models = define_models(db, Category, Product)
+attach_category_indexes(Category)
+SizeScale, SizeValue = catalog_models.SizeScale, catalog_models.SizeValue
+Brand, Color, Material = catalog_models.Brand, catalog_models.Color, catalog_models.Material
+ProductVariant, ProductImage = catalog_models.ProductVariant, catalog_models.ProductImage
+
 class Order(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     customer_name = db.Column(db.String(200), nullable=False)
@@ -270,6 +380,52 @@ class Order(db.Model):
     status = db.Column(db.String(50), default='нове')
     payment_status = db.Column(db.String(50), default='pending')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Phase 2D (additive, all nullable): how the customer chose to pay, and the payment / stock-reservation state machine
+    payment_method = db.Column(db.String(20))            # 'online' | 'cod' | NULL (orders created before 2D)
+    stock_state = db.Column(db.String(20))               # 'reserved' | 'released' | NULL (legacy: derived from status)
+    reserved_until = db.Column(db.DateTime)              # end of the payment window (online orders only)
+    paid_at = db.Column(db.DateTime)
+    liqpay_payment_id = db.Column(db.String(64))
+    payment_note = db.Column(db.String(300))
+    # Phase 2E: SHA-256 of the customer's order-page token (the token itself is never stored). NULL = no public page.
+    access_token_hash = db.Column(db.String(64), unique=True, index=True)
+
+
+class PaymentEvent(db.Model):
+    """Audit log + idempotency key of every processed LiqPay notification (and expiry release)."""
+    __tablename__ = 'payment_event'
+    id = db.Column(db.Integer, primary_key=True)
+    order_id = db.Column(db.Integer, db.ForeignKey('order.id', ondelete='RESTRICT'), nullable=False, index=True)
+    liqpay_payment_id = db.Column(db.String(64), nullable=False)
+    event_status = db.Column(db.String(30), nullable=False)
+    amount = db.Column(db.Float)
+    currency = db.Column(db.String(8))
+    outcome = db.Column(db.String(40), nullable=False)
+    source = db.Column(db.String(20), nullable=False, default='callback')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint('order_id', 'liqpay_payment_id', 'event_status', name='uq_payment_event_once'),)
+
+
+class AdminAuditLog(db.Model):
+    """Append-only record of sensitive administrator actions (no customer personal data, no secrets)."""
+    __tablename__ = 'admin_audit_log'
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    actor = db.Column(db.String(20), nullable=False, default='admin')     # administrator login ('admin' = the shared login used before 2F)
+    admin_id = db.Column(db.Integer)                                     # plain integer (no FK): the log must outlive accounts
+    target = db.Column(db.String(120))
+    session_tag = db.Column(db.String(12))
+    ip = db.Column(db.String(45))
+    user_agent = db.Column(db.String(120))
+    action = db.Column(db.String(40), nullable=False)
+    order_id = db.Column(db.Integer, index=True)                          # plain integer (no FK): the log must outlive orders
+    result = db.Column(db.String(40), nullable=False)
+    detail = db.Column(db.String(300))
+
+
+from admin_accounts import define_models as _define_admin_models, is_admin  # noqa: E402
+AdminUser, AdminSession, AdminLoginAttempt = _define_admin_models(db)
+
 
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -359,49 +515,13 @@ class NotificationSubscriber(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 # === LIQPAY INTEGRATION ===
-class LiqPay:
-    def __init__(self, public_key, private_key):
-        self.public_key = public_key
-        self.private_key = private_key
-    
-    def _create_signature(self, data):
-        encoded_data = base64.b64encode(data.encode('utf-8')).decode('ascii')
-        sign_string = self.private_key + encoded_data + self.private_key
-        signature = base64.b64encode(hashlib.sha1(sign_string.encode('utf-8')).digest()).decode('ascii')
-        return signature
-    
-    def create_payment(self, order_id, amount, description, result_url):
-        params = {
-            'version': '3',
-            'public_key': self.public_key,
-            'action': 'pay',
-            'amount': str(amount),
-            'currency': 'UAH',
-            'description': description,
-            'order_id': str(order_id),
-            'result_url': result_url,
-            'server_url': result_url.replace('/result/', '/callback/'),
-            'language': 'uk'
-        }
-        
-        data = base64.b64encode(json.dumps(params).encode('utf-8')).decode('ascii')
-        signature = self._create_signature(json.dumps(params))
-        
-        return {'data': data, 'signature': signature}
-    
-    def verify_callback(self, data, signature):
-        expected_signature = self._create_signature(base64.b64decode(data).decode('utf-8'))
-        return signature == expected_signature
-
-LIQPAY_PUBLIC_KEY = os.environ.get('LIQPAY_PUBLIC_KEY', 'sandbox_i00000000000')
-LIQPAY_PRIVATE_KEY = os.environ.get('LIQPAY_PRIVATE_KEY', 'sandbox_xxxxxxxxxxxxxxxxxxxxxxxx')
-liqpay = LiqPay(LIQPAY_PUBLIC_KEY, LIQPAY_PRIVATE_KEY)
+import payments  # noqa: E402  (Phase 2D: LiqPay keys come only from the environment; there is no fallback)
 
 # === AUTO-FIX SHOE SIZES ON STARTUP ===
 def fix_shoe_sizes():
     """Fix products of type 'кросівки' that still have clothing sizes."""
     try:
-        shoes = Product.query.filter_by(type='кросівки').all()
+        shoes = Product.query.filter_by(type='кросівки').filter(~Product.variants.any()).all()   # never overwrite variant-managed products
         clothing_sizes = {'XS', 'S', 'M', 'L', 'XL', 'XXL'}
         changed = 0
         for p in shoes:
@@ -486,18 +606,28 @@ def add_security_headers(response):
     response.headers['X-XSS-Protection'] = '1; mode=block'
     response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
     response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    if request.path.startswith(('/order/', '/thank-you/', '/payment/result/', '/admin', '/account', '/api/csrf-token')):
+        # order pages carry personal data / secrets: never cached, never sent as a referrer, never indexed
+        response.headers['Cache-Control'] = 'no-store, private, max-age=0'
+        response.headers['Pragma'] = 'no-cache'
+        # 'same-origin' also never leaves this site. It is used where the page itself sends POST requests: over HTTPS the CSRF
+        # check additionally requires a same-origin Referer, which 'no-referrer' would suppress. URLs with a token get none at all.
+        keeps_referer = request.path.startswith(('/admin', '/account')) or request.path == '/order/confirmation'
+        response.headers['Referrer-Policy'] = 'same-origin' if keeps_referer else 'no-referrer'
+        response.headers['X-Robots-Tag'] = 'noindex, nofollow, noarchive'
     # Cache-Control for static assets
     if request.path.startswith('/static/'):
         response.headers['Cache-Control'] = 'public, max-age=2592000'  # 30 days
     # CSP - дозволяємо тільки наші ресурси та необхідні зовнішні
     csp = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://connect.facebook.net https://www.liqpay.ua; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; "
+        "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://connect.facebook.net https://www.liqpay.ua; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; "
         "img-src 'self' data: https: http:; "
         "connect-src 'self' https://api.novaposhta.ua https://www.liqpay.ua; "
-        "frame-src 'self' https://www.liqpay.ua;"
+        "frame-src 'self' https://www.liqpay.ua; "
+        "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
     )
     response.headers['Content-Security-Policy'] = csp
     return response
@@ -510,10 +640,30 @@ def shutdown_session(exception=None):
     db.session.remove()
 
 # === CONTEXT PROCESSOR ===
+def _static_revision():
+    """Short hash of the V3 css/js: the ?v= of their URLs changes exactly when a file changes, so the 30-day cache never serves old code."""
+    import hashlib
+    h = hashlib.sha256()
+    base = os.path.join(app.static_folder, 'v3')
+    for folder in (base, os.path.join(base, 'js')):
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(('.css', '.js')):
+                with open(os.path.join(folder, name), 'rb') as fh:
+                    h.update(fh.read())
+    return h.hexdigest()[:10]
+
+
+_V3_REV = _static_revision()
+
+
 @app.context_processor
 def inject_manager_status():
-    """Inject manager_online status into all templates."""
+    """Values every storefront page needs."""
+    import storefront_ui
     return {
+        'garment_kind': storefront_ui.garment_kind, 'quick_sizes': storefront_ui.quick_sizes, 'brand_name': storefront_ui.brand_name,
+        'v3_rev': _V3_REV, 'current_year': datetime.utcnow().year,
+        'nav_categories': lambda: storefront_ui.nav_categories(catalog_ns),
         'manager_online': os.environ.get('MANAGER_ONLINE', 'false').lower() == 'true'
     }
 
@@ -566,60 +716,85 @@ def get_catalog_meta_description(gender):
         return "Оригінальний брендовий одяг для чоловіків та жінок. Clever Shop — Calvin Klein, Tommy Hilfiger, Boss та інші. Доставка по Україні 1-2 дні."
 
 # === ROUTES ===
+def _render_catalog(force_category=None, force_brand=None):
+    from catalog import storefront as sf
+    args = request.args
+    if force_category or force_brand:
+        from werkzeug.datastructures import MultiDict
+        args = MultiDict(request.args)
+        if force_category:
+            args['category'] = force_category
+        if force_brand:
+            args.setlist('brand', [force_brand])
+    res = sf.query_catalog(catalog_ns, args)
+    f = res['filters']
+    facets = sf.facets(catalog_ns)
+    fixed = {'category'} if force_category else ({'brand'} if force_brand else set())
+    f['active_count'] = sum(1 for k in ('brand', 'size', 'color', 'material', 'category', 'availability', 'price_min', 'price_max') if f[k] and k not in fixed)
+    gender = f['gender'] if f['gender'] in ('men', 'women') else ''
+
+    def catalog_url(**over):
+        from urllib.parse import urlencode
+        q = []
+        base = dict(q=f['q'], category='' if force_category else f['category'], brand='' if force_brand else ','.join(f['brand']), size=','.join(f['size']), color=','.join(f['color']),
+                    material=','.join(f['material']), gender=f['gender'], availability=f['availability'],
+                    price_min=f['price_min'], price_max=f['price_max'], sort=(f['sort'] if f['sort'] != 'newest' else ''), page=res['page'])
+        base.update(over)
+        if 'page' not in over:
+            base['page'] = ''
+        for k, v in base.items():
+            if v not in (None, '', 0):
+                q.append((k, v))
+        return (request.path if request.path != '/' else '/catalog') + ('?' + urlencode(q) if q else '')
+
+    active_brand = next((b['name'] for b in facets['brands'] if [b['slug']] == f['brand']), None) if len(f['brand']) == 1 else None
+    return render_template('catalog.html', products=res['products'], page=res['page'], total_pages=res['pages'], total=res['total'],
+        gender=gender, per_page=res['per_page'], f=f, facets=facets, catalog_url=catalog_url, active_category=res['category'],
+        active_brand=active_brand, fixed='category' if force_category else ('brand' if force_brand else ''),
+        catalog_meta=get_catalog_meta_description(gender))
+
+CATALOG_ARGS = ('q', 'category', 'brand', 'size', 'color', 'material', 'gender', 'availability', 'price_min', 'price_max', 'sort', 'page')
+
 @app.route('/')
 def index():
-    categories = Category.query.all()
-    
-    # Параметри фільтрації
-    gender = request.args.get('gender', '')  # men / women
-    page = request.args.get('page', 1, type=int)
-    per_page = 24
-    
-    query = Product.query
-    if gender == 'men':
-        query = query.filter(Product.gender.in_(['чоловічий', 'унісекс']))
-    elif gender == 'women':
-        query = query.filter(Product.gender.in_(['жіночий', 'унісекс']))
-    
-    total = query.count()
-    products = query.order_by(Product.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all()
-    total_pages = (total + per_page - 1) // per_page
-    
-    # Category images for visual nav cards
-    men_product = Product.query.filter(
-        Product.gender.in_(['чоловічий', 'унісекс']),
-        Product.image_url != None, Product.image_url != ''
-    ).first()
-    women_product = Product.query.filter(
-        Product.gender.in_(['жіночий', 'унісекс']),
-        Product.image_url != None, Product.image_url != ''
-    ).first()
+    if any(request.args.get(k) for k in CATALOG_ARGS):      # links from before V3 (/?gender=men, /?brand=...) keep working
+        return _render_catalog()
+    import storefront_ui
+    return render_template('home.html', h=storefront_ui.home_data(catalog_ns, BRANDS_LIST))
 
-    return render_template('index.html',
-        categories=categories,
-        products=products,
-        page=page,
-        total_pages=total_pages,
-        total=total,
-        gender=gender,
-        per_page=per_page,
-        catalog_meta=get_catalog_meta_description(gender),
-        hero_video_url=os.environ.get('HERO_VIDEO_URL'),
-        brands_list=BRANDS_LIST,
-        men_image=men_product.image_url if men_product else '',
-        women_image=women_product.image_url if women_product else '',
-    )
+@app.route('/catalog')
+def catalog():
+    return _render_catalog()
+
+@app.route('/api/cards')
+@limiter.limit("60 per minute")
+def product_cards():
+    """Ready-made product cards (wishlist, recently viewed): same markup, current prices and stock. At most 24 ids, order kept."""
+    ids = [int(x) for x in (request.args.get('ids') or '').split(',')[:24] if x.strip().isdigit() and len(x) < 10]
+    found = {p.id: p for p in Product.query.filter(Product.id.in_(ids))} if ids else {}
+    return render_template('_cards.html', products=[found[i] for i in dict.fromkeys(ids) if i in found])
+
+@app.route('/c/<slug>')
+def catalog_category(slug):
+    if not Category.query.filter_by(slug=slug).first():
+        return render_template('404.html'), 404
+    return _render_catalog(force_category=slug)
+
+@app.route('/brand/<slug>')
+def catalog_brand(slug):
+    return _render_catalog(force_brand=slug)
 
 @app.route('/category/<int:category_id>')
 def category(category_id):
     cat = Category.query.get_or_404(category_id)
-    products = Product.query.filter_by(category_id=category_id).all()
-    categories = Category.query.all()
-    return render_template('category.html', category=cat, products=products, categories=categories)
+    if cat.slug:
+        return redirect(url_for('catalog_category', slug=cat.slug), code=301)
+    return redirect(url_for('index'), code=301)
 
 @app.route('/brands')
 def brands():
-    return render_template('brands.html')
+    import storefront_ui
+    return render_template('brands.html', h=storefront_ui.home_data(catalog_ns, BRANDS_LIST))
 
 @app.route('/about')
 def about():
@@ -629,44 +804,24 @@ def about():
 def contacts():
     return render_template('contacts.html')
 
+def _sf_variants(prod):
+    from catalog.storefront import variants_payload
+    return variants_payload(prod) if prod.managed else []
+
 @app.route('/product/<path:slug_or_id>')
 def product(slug_or_id):
-    # Check if it's a numeric ID
-    try:
-        product_id = int(slug_or_id)
-        prod = Product.query.get_or_404(product_id)
-        # If product has a slug, redirect 301 to slug URL
-        if prod.slug:
+    if slug_or_id.isdigit() and len(slug_or_id) < 10:
+        prod = Product.query.get_or_404(int(slug_or_id))
+        if prod.slug and prod.slug != slug_or_id:
             return redirect(url_for('product', slug_or_id=prod.slug), code=301)
-        # No slug, render directly
-        products = Product.query.limit(8).all()
-        categories = Category.query.all()
-        # Query review stats for Schema.org
-        from sqlalchemy import func as sa_func
-        review_stats = db.session.query(
-            sa_func.count(Review.id),
-            sa_func.avg(Review.rating)
-        ).filter(Review.product_id == prod.id).first()
-        review_count = review_stats[0] or 0
-        avg_rating = float(review_stats[1]) if review_stats[1] else 0
-        return render_template('product.html', product=prod, categories=categories, products=products,
-                               review_count=review_count, avg_rating=avg_rating)
-    except (ValueError, TypeError):
-        pass
-    # It's a slug - find product by slug
-    prod = Product.query.filter_by(slug=slug_or_id).first_or_404()
-    products = Product.query.limit(8).all()
-    categories = Category.query.all()
-    # Query review stats for Schema.org
+    else:
+        prod = Product.query.filter_by(slug=slug_or_id).first_or_404()
     from sqlalchemy import func as sa_func
-    review_stats = db.session.query(
-        sa_func.count(Review.id),
-        sa_func.avg(Review.rating)
-    ).filter(Review.product_id == prod.id).first()
-    review_count = review_stats[0] or 0
-    avg_rating = float(review_stats[1]) if review_stats[1] else 0
-    return render_template('product.html', product=prod, categories=categories, products=products,
-                           review_count=review_count, avg_rating=avg_rating)
+    review_count, avg = db.session.query(sa_func.count(Review.id), sa_func.avg(Review.rating)).filter(Review.product_id == prod.id).one()
+    related = [p for p in Product.query.filter(Product.id != prod.id, Product.brand == prod.brand)
+               .order_by((Product.category_id == prod.category_id).desc(), Product.id.desc()).limit(16) if p.is_available][:4]
+    return render_template('product.html', product=prod, related=related, review_count=review_count or 0,
+                           avg_rating=float(avg or 0), variants=_sf_variants(prod))
 
 @app.route('/wishlist')
 def wishlist():
@@ -693,9 +848,22 @@ def _notify_telegram(order_id, name, phone, total, items, delivery, payment_stat
     if not token:
         print("⚠️ TELEGRAM_BOT_TOKEN not set, notifications disabled")
         return
-    chat_ids = [os.environ.get('TELEGRAM_CHAT_ID', '711331128')]
-    
-    items_text = "\n".join([f"  • {item.get('name', 'Товар')} (×{item.get('quantity', 1)}) - {item.get('price', 0) * item.get('quantity', 1)} грн" for item in items])
+    chat_id = os.environ.get('TELEGRAM_CHAT_ID')      # no fallback in code: customer data must never go to a chat the owner did not choose
+    if not chat_id:
+        print("⚠️ TELEGRAM_CHAT_ID not set, notifications disabled")
+        return
+
+    if isinstance(items, str):
+        try:
+            items = json.loads(items)
+        except Exception:
+            try:
+                import ast
+                items = ast.literal_eval(items)
+            except Exception:
+                items = []
+    items = [i for i in (items or []) if isinstance(i, dict)]
+    items_text = "\n".join([f"  • {' · '.join(str(x) for x in (item.get('name', 'Товар'), item.get('color'), item.get('size')) if x)} (×{item.get('quantity', 1)}) - {item.get('price', 0) * item.get('quantity', 1)} грн" for item in items])
     
     # Визначаємо емодзі та текст статусу оплати
     if payment_status == 'paid' or payment_status == 'оплачено':
@@ -720,15 +888,32 @@ def _notify_telegram(order_id, name, phone, total, items, delivery, payment_stat
 {payment_emoji} Оплата: {payment_text}
 ━━━━━━━━━━━━━━━━━━━━"""
     
-    for cid in chat_ids:
-        try:
-            requests.post(f"https://api.telegram.org/bot{token}/sendMessage", data={"chat_id": cid, "text": text})
-        except:
-            pass
+    try:
+        requests.post(f"https://api.telegram.org/bot{token}/sendMessage", data={"chat_id": chat_id, "text": text}, timeout=10)
+    except requests.RequestException as e:
+        print(f"⚠️ Telegram notification for order {order_id} failed: {type(e).__name__}")      # the text of the error would contain the token
+
+def _alert_admin(text):
+    """Short plain message to the shop Telegram chat (payment conflicts etc.). Never raises, never logs secrets."""
+    token, chat_id = os.environ.get('TELEGRAM_BOT_TOKEN'), os.environ.get('TELEGRAM_CHAT_ID')
+    if not token or not chat_id or not text:      # no hardcoded fallback chat: without both variables nothing is sent
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{token}/sendMessage", data={"chat_id": chat_id, "text": text}, timeout=10)
+    except Exception:
+        pass
+
+
+def _after_payment(order, result):
+    """Notifications for a committed payment result (called after commit, so a Telegram failure can't undo state)."""
+    if result.notify:
+        _notify_telegram(order.id, order.customer_name, order.customer_phone, order.total_price, order.items, order.delivery, 'paid')
+    if result.alert:
+        _alert_admin(result.alert)
+
 
 @app.route('/api/quick-order', methods=['POST'])
 @limiter.limit("10 per minute")
-@csrf.exempt
 def quick_order():
     data = request.get_json()
     if not data:
@@ -747,82 +932,177 @@ def quick_order():
     if not re.match(r'^\+380\d{9}$', phone):
         return jsonify({'error': 'Невірний формат телефону. Використовуйте +380XXXXXXXXX'}), 400
 
-    # Validate product
+    # Validate product (variant-aware: the same server-side rules as /checkout)
     prod = Product.query.get(product_id)
     if not prod:
         return jsonify({'error': 'Товар не знайдено'}), 404
+    import order_tokens
+    _token, access_hash, repeatable = order_tokens.token_for_request(
+        app.secret_key, data.get('request_id'), ['quick', name, phone, prod.id, data.get('variant_id'), size])   # this token is never shown
 
-    # Create order
-    items_data = json.dumps([{
-        'id': prod.id,
-        'name': prod.name,
-        'price': prod.price,
-        'quantity': 1,
-        'size': size
-    }])
+    def repeated():     # the same submission already created an order: answer with that order, take no stock again
+        found = Order.query.filter_by(access_token_hash=access_hash).first() if repeatable else None
+        return jsonify({'success': True, 'order_id': found.id, 'repeated': True}) if found else None
 
-    order = Order(
-        customer_name=name,
-        customer_phone=phone,
-        customer_email='',
-        delivery='Швидке замовлення - уточнити',
-        items=items_data,
-        total_price=prod.price,
-        status='нове'
-    )
-    db.session.add(order)
-    db.session.commit()
-
-    # Send Telegram notification
+    answer = repeated()
+    if answer:
+        return answer
+    lines, error = _build_order_lines([{'id': prod.id, 'variant_id': data.get('variant_id'), 'size': size, 'quantity': 1}])
+    if error:
+        return repeated() or (jsonify({'error': error}), 400)
+    total_q = round(sum(l['price'] * l['quantity'] for l in lines), 2)
+    from catalog.storefront import reserve_stock, takes_stock, StockError
+    order = Order(access_token_hash=access_hash, customer_name=name, customer_phone=phone, customer_email='', delivery='Швидке замовлення - уточнити',
+                  items=json.dumps(lines, ensure_ascii=False), total_price=total_q, status='нове',
+                  payment_method='cod', stock_state=('reserved' if takes_stock(lines) else None))
     try:
-        _notify_telegram(
-            order.id, name, phone, prod.price,
-            [{'name': prod.name, 'quantity': 1, 'price': prod.price, 'size': size}],
-            'Швидке замовлення - уточнити',
-            'очікується'
-        )
+        reserve_stock(db, catalog_ns, lines)
+        db.session.add(order)
+        db.session.commit()
+    except (StockError, IntegrityError) as e:
+        db.session.rollback()       # a simultaneous twin of this request lost the race: its stock is returned by the rollback
+        answer = repeated()
+        if answer:
+            return answer
+        if not isinstance(e, StockError):
+            raise
+        return jsonify({'error': e.message, 'code': 'stock_changed'}), 409
+
+    try:
+        _notify_telegram(order.id, name, phone, total_q, lines, 'Швидке замовлення - уточнити', 'очікується')
     except Exception:
         pass
 
     return jsonify({'success': True, 'order_id': order.id})
 
+MAX_LINE_QTY = 10
+
+
+def _normalize_ua_phone(raw):
+    """Accepts '+380 50 123 45 67', '0501234567', '380501234567'. Returns '+380XXXXXXXXX' or None."""
+    digits = re.sub(r'\D', '', str(raw or ''))
+    if len(digits) == 10 and digits.startswith('0'):
+        digits = '38' + digits
+    if len(digits) == 12 and digits.startswith('380'):
+        return '+' + digits
+    return None
+
+
+def _build_order_lines(raw_items):
+    """Lines are built ONLY from the database (variant- and legacy-aware). Client prices/totals are ignored."""
+    from catalog.storefront import build_lines
+    return build_lines(catalog_ns, raw_items)
+
+
+@app.route('/api/cart/validate', methods=['POST'])
+@limiter.limit("60 per minute")
+def cart_validate():
+    """Read-only: returns the server's view of the cart (real prices, availability). Never trusts client numbers."""
+    data = request.get_json(silent=True)
+    items = data.get('items') if isinstance(data, dict) else None
+    lines, error = _build_order_lines(items)
+    if error:
+        return jsonify({'ok': False, 'error': error}), 200
+    return jsonify({'ok': True, 'lines': lines, 'total': round(sum(l['price'] * l['quantity'] for l in lines), 2)})
+
+
 @app.route('/checkout', methods=['GET', 'POST'])
-@limiter.limit("10 per minute")
-@csrf.exempt  # Exempt для API calls з JavaScript
+@limiter.limit("10 per minute", methods=["POST"])   # only order submissions count; opening the page used to eat this limit (429 seen in the 2E browser run)
 def checkout():
     if request.method == 'POST':
-        data = request.get_json()
-        
-        # Calculate total
-        total = data['total']
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Некоректний запит'}), 400
+
+        name = str(data.get('name') or '').strip()[:200]
+        phone = _normalize_ua_phone(data.get('phone'))
+        if not name:
+            return jsonify({'error': "Вкажіть ім'я"}), 400
+        if not phone:
+            return jsonify({'error': 'Вкажіть коректний номер телефону (+380XXXXXXXXX)'}), 400
+        email = str(data.get('email') or '').strip()[:200]
+        delivery = str(data.get('delivery') or '').strip()[:500]
+
+        # Позиції та ціни — лише з бази даних; total/price від клієнта ігноруються
+        payment_method = str(data.get('payment_method') or 'cod').strip().lower()
+        if payment_method not in ('online', 'cod'):
+            return jsonify({'error': 'Невідомий спосіб оплати'}), 400
+        if payment_method == 'online' and not payments.is_configured():
+            # refuse BEFORE any order/stock reservation exists
+            return jsonify({'error': 'Онлайн-оплата тимчасово недоступна. Оберіть оплату при отриманні або спробуйте пізніше.',
+                            'code': 'payment_unavailable'}), 503
+
+        import order_tokens
+        access_token, access_hash, repeatable = order_tokens.token_for_request(
+            app.secret_key, data.get('request_id'),
+            [name, phone, email, delivery, payment_method, data.get('promo_code'), data.get('items')])
+
+        def repeated():
+            """The same submission already created an order (double click, retry after a lost answer): return that order."""
+            found = Order.query.filter_by(access_token_hash=access_hash).first() if repeatable else None
+            if found is None:
+                return None
+            full = sum(l['price'] * l['quantity'] for l in json.loads(found.items))
+            reply = {'success': True, 'order_id': found.id, 'redirect': url_for('order_access', token=access_token), 'repeated': True,
+                     'discount': round(full - found.total_price, 2), 'promo_code': data.get('promo_code') or None}
+            if (found.payment_method == 'online' and found.payment_status in (payments.PENDING, payments.FAILED) and found.status == 'нове'
+                    and found.reserved_until and found.reserved_until > datetime.utcnow()):
+                reply.update(payment_required=True, payment_data=payments.build_checkout(
+                    found, result_url=url_for('order_access', token=access_token, _external=True),
+                    server_url=url_for('payment_callback', order_id=found.id, _external=True), expired_at=found.reserved_until))
+            return jsonify(reply)
+
+        answer = repeated()
+        if answer:
+            return answer
+        lines, error = _build_order_lines(data.get('items'))
+        if error:
+            return repeated() or (jsonify({'error': error}), 400)
+        total = round(sum(l['price'] * l['quantity'] for l in lines), 2)
         discount = 0
         promo_code = None
-        
-        # Apply promo code if provided
+
+        # Apply promo code if provided (на серверний підсумок)
         if data.get('promo_code'):
-            promo = PromoCode.query.filter_by(code=data['promo_code'].upper()).first()
+            # row lock: two shoppers cannot both use the last use of a limited code
+            promo = PromoCode.query.filter_by(code=str(data['promo_code']).strip().upper()).with_for_update().first()
             if promo:
                 is_valid, message = promo.is_valid(total)
                 if is_valid:
                     discount = promo.calculate_discount(total)
-                    total -= discount
+                    total = round(total - discount, 2)
                     promo_code = promo.code
                     promo.current_uses += 1
                 else:
-                    return jsonify({'error': message}), 400
-        
+                    return repeated() or (jsonify({'error': message}), 400)
+
+        from catalog.storefront import reserve_stock, takes_stock, StockError
         order = Order(
-            customer_name=data['name'],
-            customer_phone=data['phone'],
-            customer_email=data.get('email', ''),
-            delivery=data.get('delivery', ''),
-            items=str(data['items']),
+            access_token_hash=access_hash,
+            customer_name=name,
+            customer_phone=phone,
+            customer_email=email,
+            delivery=delivery,
+            items=json.dumps(lines, ensure_ascii=False),
             total_price=total,
-            status='нове'
+            status='нове',
+            payment_method=payment_method,
+            stock_state=('reserved' if takes_stock(lines) else None),
+            reserved_until=(datetime.utcnow() + timedelta(minutes=payments.reserve_minutes()) if payment_method == 'online' else None),
         )
-        db.session.add(order)
-        db.session.commit()
-        
+        try:
+            reserve_stock(db, catalog_ns, lines)        # atomic: stock >= qty inside the UPDATE
+            db.session.add(order)
+            db.session.commit()                         # order + stock + promo counter commit together
+        except (StockError, IntegrityError) as e:
+            db.session.rollback()
+            answer = repeated()                         # a simultaneous twin of this request created the order first
+            if answer:
+                return answer
+            if not isinstance(e, StockError):
+                raise
+            return jsonify({'error': e.message, 'code': 'stock_changed'}), 409
+
         # Award bonus points if user is logged in
         if session.get('user_id'):
             user_bonus = UserBonus.query.filter_by(user_id=session['user_id']).first()
@@ -837,209 +1117,282 @@ def checkout():
             db.session.commit()
         
         # Check payment method
-        if data.get('payment_method') == 'online':
-            payment_data = liqpay.create_payment(
-                order_id=order.id,
-                amount=order.total_price,
-                description=f"Замовлення #{order.id} - Clever Shop",
-                result_url=url_for('payment_result', order_id=order.id, _external=True)
-            )
+        if payment_method == 'online':
+            payment_data = payments.build_checkout(
+                order,
+                result_url=url_for('order_access', token=access_token, _external=True),
+                server_url=url_for('payment_callback', order_id=order.id, _external=True),
+                expired_at=order.reserved_until)
             return jsonify({
                 "success": True,
                 "order_id": order.id,
                 "payment_required": True,
                 "payment_data": payment_data,
+                "redirect": url_for('order_access', token=access_token),
                 "discount": discount,
                 "promo_code": promo_code
             })
         else:
             # Якщо не онлайн (не повинно статися, але на всяк випадок)
-            _notify_telegram(order.id, data["name"], data["phone"], total, str(data["items"]), data.get("delivery", ""), 'очікується')
+            _notify_telegram(order.id, name, phone, total, lines, delivery, 'очікується')
             return jsonify({
                 "success": True, 
                 "order_id": order.id,
+                "redirect": url_for('order_access', token=access_token),
                 "discount": discount,
                 "promo_code": promo_code
             })
-    return render_template('checkout.html')
+    return render_template('checkout.html', online_enabled=payments.is_configured())
 
 @app.route('/payment/callback/<int:order_id>', methods=['POST'])
+@csrf.exempt   # narrow exception: this endpoint is authenticated by LiqPay's cryptographic signature, not by a browser session
+@limiter.limit("300 per minute")
 def payment_callback(order_id):
+    """LiqPay server-to-server notification. HTTP 200 = "received, stop retrying"; 400 = not authentic; 5xx/503 = retry later."""
+    creds = payments.credentials()
+    if not creds:
+        app.logger.error('LiqPay callback received but LiqPay keys are not configured')
+        return jsonify({'status': 'unavailable'}), 503
     data = request.form.get('data')
     signature = request.form.get('signature')
-    
-    if liqpay.verify_callback(data, signature):
-        payment_info = json.loads(base64.b64decode(data).decode('utf-8'))
-        order = Order.query.get(order_id)
-        
-        if order and payment_info['status'] == 'success':
-            order.status = 'оплачено'
-            order.payment_status = 'paid'
-            db.session.commit()
-            _notify_telegram(order.id, order.customer_name, order.customer_phone, order.total_price, order.items, order.delivery, 'paid')
-    
-    return jsonify({'status': 'ok'})
+    if not payments.verify_signature(data, signature, creds[1]):
+        app.logger.warning('LiqPay callback with invalid signature for order %s', order_id)
+        return jsonify({'status': 'invalid signature'}), 400
+    payload = payments.decode_payload(data)
+    if payload is None:
+        return jsonify({'status': 'invalid payload'}), 400
+    try:
+        order = Order.query.filter_by(id=order_id).with_for_update().first()     # row lock: serialises callbacks, admin and job
+        if order is None:
+            db.session.rollback()
+            app.logger.warning('LiqPay callback for unknown order %s', order_id)
+            return jsonify({'status': 'ok', 'result': 'unknown_order'})
+        result = payments.process_notification(db, catalog_ns, order, payload, data, source='callback')
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception('LiqPay callback processing failed for order %s', order_id)
+        return jsonify({'status': 'error'}), 500
+    try:
+        _after_payment(order, result)
+    except Exception:
+        app.logger.exception('post-payment notification failed for order %s', order_id)
+    return jsonify({'status': 'ok', 'result': result.outcome})
+
+# === CUSTOMER ORDER PAGE (Phase 2E) ===
+# /order/<token> validates the secret token, remembers "this browser may view order N" in the signed session and redirects to a
+# token-less URL, so analytics scripts, referrers and later navigation never see the token. Guessing by order number is impossible.
+def _order_unavailable():
+    return render_template('order_unavailable.html'), 404
+
+
+@app.route('/order/<token>', methods=['GET', 'POST'])   # LiqPay may send the buyer back with GET or POST
+@csrf.exempt          # narrow exception: LiqPay returns the BUYER'S browser with a cross-site POST. The POST changes nothing (303 to GET)
+@limiter.limit("60 per minute")
+def order_access(token):
+    if request.method == 'POST':
+        # The cross-site POST arrives without our SameSite cookie, so touching the session here would replace the visitor's
+        # real one (customer login lost). The redirected GET carries the cookie and does the work.
+        return redirect(url_for('order_access', token=token), code=303)
+    import order_tokens as oa
+    order = oa.find_order(Order, token)
+    if order is None:
+        return _order_unavailable()
+    allowed = [i for i in (session.get('order_access') or []) if isinstance(i, int) and i != order.id][-4:] + [order.id]
+    session['order_access'], session['order_view'] = allowed, order.id
+    return redirect(url_for('order_confirmation'), code=303)
+
+
+@app.route('/order/confirmation')
+def order_confirmation():
+    oid = session.get('order_view')
+    if not isinstance(oid, int) or oid not in (session.get('order_access') or []):
+        return _order_unavailable()
+    order = db.session.get(Order, oid)
+    if order is None:
+        return _order_unavailable()
+    return render_template('thankyou.html', order=order)
+
 
 @app.route('/payment/result/<int:order_id>')
-def payment_result(order_id):
-    order = Order.query.get_or_404(order_id)
-    return render_template('thankyou.html', order=order)
-
 @app.route('/thank-you/<int:order_id>')
-def thank_you(order_id):
-    order = Order.query.get_or_404(order_id)
-    return render_template('thankyou.html', order=order)
+def legacy_order_pages(order_id):
+    """Old sequential-number URLs: one identical answer for every number, no data and no existence oracle."""
+    return _order_unavailable()
 
 # === FILE UPLOAD ===
 @app.route('/api/upload', methods=['POST'])
-@csrf.exempt
 def upload_image():
-    if not session.get('admin'):
+    # Phase 2C: CSRF-protected (X-CSRFToken), admin only, JPEG/PNG/WEBP verified by content, random file name.
+    from catalog.uploads import UploadError, read_upload, store_image
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     if 'image' not in request.files:
         return jsonify({'error': 'No file'}), 400
     file = request.files['image']
     if file.filename == '':
         return jsonify({'error': 'No file'}), 400
-    filename = secure_filename(str(int(datetime.utcnow().timestamp())) + '_' + file.filename)
-    file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
-    image_url = url_for('static', filename='uploads/' + filename)
-    return jsonify({'url': image_url})
+    try:
+        ext, data = read_upload(file)
+        filename = store_image(app.config['UPLOAD_FOLDER'], ext, data)
+    except UploadError as e:
+        return jsonify({'error': e.message}), e.status
+    return jsonify({'url': url_for('static', filename='uploads/' + filename)})
 
 @app.route('/api/proxy-image', methods=['POST'])
-@csrf.exempt
 def proxy_image():
-    if not session.get('admin'):
+    """Admin: copy a remote picture to our uploads. The URL is untrusted: only safe_http may open it."""
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
-    data = request.get_json()
-    img_url = data.get('url', '')
-    if not img_url:
+    data = request.get_json(silent=True)
+    img_url = data.get('url') if isinstance(data, dict) else None
+    if not isinstance(img_url, str) or not img_url:
         return jsonify({'error': 'No URL'}), 400
-    
-    # Якщо вже локальне — повертаємо як є
-    if img_url.startswith('/static/') or img_url.startswith('/uploads/'):
+    if _is_local_upload(img_url):
         return jsonify({'url': img_url})
-    
+    url, error, status = _save_remote_image(img_url)
+    return (jsonify({'error': error}), status) if error else jsonify({'url': url})
+
+
+def _is_local_upload(path):
+    return bool(re.fullmatch(r'/static/(?:uploads/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*', path)) and '..' not in path
+
+
+def _save_remote_image(img_url):
+    """-> (local url, None, 200) or (None, message, http status). SSRF rules: safe_http.py; file rules: catalog/uploads.py."""
+    import safe_http
+    from catalog.uploads import MAX_FILE_BYTES, UploadError, store_image, validate_image_bytes
     try:
-        from urllib.parse import urlparse as _up
-        parsed_u = _up(img_url)
-        
-        # Спробуємо кілька варіантів headers
-        attempts = [
-            {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-                'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-                'Referer': f"{parsed_u.scheme}://{parsed_u.netloc}/",
-            },
-            {
-                'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-                'Accept': 'image/*',
-            },
-            {
-                'User-Agent': 'curl/7.68.0',
-                'Accept': '*/*',
-            },
-        ]
-        
-        resp = None
-        for hdrs in attempts:
-            try:
-                r = requests.get(img_url, headers=hdrs, timeout=20, stream=True, allow_redirects=True)
-                if r.status_code == 200:
-                    resp = r
-                    break
-            except:
-                continue
-        
-        if not resp or resp.status_code != 200:
-            return jsonify({'error': f'Cannot download image'}), 400
-        
-        content_type = resp.headers.get('content-type', 'image/jpeg').lower()
-        ext = 'webp' if 'webp' in content_type else 'png' if 'png' in content_type else 'jpg'
-        
-        filename = f"{int(datetime.utcnow().timestamp())}_{abs(hash(img_url)) % 100000}.{ext}"
-        filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-        
-        with open(filepath, 'wb') as f:
-            for chunk in resp.iter_content(8192):
-                if chunk:
-                    f.write(chunk)
-        
-        if os.path.getsize(filepath) < 100:
-            os.remove(filepath)
-            return jsonify({'error': 'Empty file'}), 400
-        
-        return jsonify({'url': url_for('static', filename='uploads/' + filename)})
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        for ua in ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+                   'curl/7.68.0'):
+            resp = safe_http.fetch(img_url, {'User-Agent': ua, 'Accept': 'image/webp,image/png,image/jpeg,image/*;q=0.8'},
+                                   max_bytes=MAX_FILE_BYTES, timeout=15)
+            if resp.status == 200:
+                break
+        else:
+            return None, 'Не вдалося завантажити зображення.', 400
+        name = store_image(app.config['UPLOAD_FOLDER'], validate_image_bytes(resp.body), resp.body)
+    except safe_http.TooLarge:
+        return None, 'Файл більший за 8 МБ', 413
+    except safe_http.FetchError as e:
+        return None, e.public, 400
+    except UploadError as e:
+        return None, e.message, e.status
+    return url_for('static', filename='uploads/' + name), None, 200
 
 @app.route('/api/upload-multiple', methods=['POST'])
-@csrf.exempt
 def upload_multiple():
-    if not session.get('admin'):
+    # Phase 2C: all files are validated BEFORE anything is written (all-or-nothing); at most 8 files per request.
+    from catalog.uploads import MAX_FILES_PER_REQUEST, UploadError, read_upload, store_image
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
-    urls = []
-    files = request.files.getlist('images')
-    for file in files[:8]:
-        if file and file.filename:
-            filename = secure_filename(str(int(datetime.utcnow().timestamp())) + '_' + file.filename)
-            file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
-            urls.append(url_for('static', filename='uploads/' + filename))
-    return jsonify({'urls': urls})
+    files = [f for f in request.files.getlist('images') if f and f.filename]
+    if len(files) > MAX_FILES_PER_REQUEST:
+        return jsonify({'error': f'Максимум {MAX_FILES_PER_REQUEST} файлів за раз'}), 400
+    try:
+        checked = [read_upload(f) for f in files]
+        names = []
+        try:
+            for ext, data in checked:
+                names.append(store_image(app.config['UPLOAD_FOLDER'], ext, data))
+        except Exception:
+            for n in names:
+                try:
+                    os.remove(os.path.join(app.config['UPLOAD_FOLDER'], n))
+                except OSError:
+                    pass
+            raise
+    except UploadError as e:
+        return jsonify({'error': e.message}), e.status
+    return jsonify({'urls': [url_for('static', filename='uploads/' + n) for n in names]})
 
-# === ADMIN ===
-@app.route('/admin/login', methods=['GET', 'POST'])
-@csrf.exempt
-def admin_login_page():
-    if request.method == 'POST':
-        password = request.form.get('password')
-        ADMIN_PASSWORD_HASH = os.environ.get('ADMIN_PASSWORD_HASH')
-        # Перевіряємо і хеш і прямий пароль
-        auth_ok = False
-        if ADMIN_PASSWORD_HASH:
-            try:
-                auth_ok = check_password_hash(ADMIN_PASSWORD_HASH, password)
-            except Exception:
-                pass
-        if not auth_ok:
-            auth_ok = (password == 'clever.admin.123')
-        if auth_ok:
-            session['admin'] = True
-            return redirect(url_for('admin_dashboard'))
-        return render_template('admin_login.html', error='Невірний пароль')
-    return render_template('admin_login.html')
 
-@app.route('/admin/logout')
-def admin_logout():
-    session.pop('admin', None)
-    return redirect(url_for('index'))
+app.config['MAX_CONTENT_LENGTH'] = 80 * 1024 * 1024  # 8 files x 8 MB + form overhead; larger bodies are rejected with 413
 
+
+@app.errorhandler(413)
+def _too_large(e):
+    if request.path.startswith('/api/') or request.path.startswith('/admin/'):
+        return jsonify({'error': 'Запит завеликий'}), 413
+    return 'Request Entity Too Large', 413
+
+
+if csrf_available:
+    from flask_wtf.csrf import CSRFError
+
+    @app.errorhandler(CSRFError)
+    def _csrf_failed(e):
+        # The header lets static/csrf.js fetch a new token and repeat the request once (nothing was processed).
+        if request.path.startswith(('/api/', '/admin/')) or request.path == '/checkout':
+            if request.endpoint == 'product_reviews' and not session.get('user_id'):
+                return jsonify({'error': 'Щоб залишити відгук, потрібно увійти в акаунт'}), 401
+            if (request.path in ('/api/upload', '/api/upload-multiple') or request.path.startswith('/admin/')) \
+                    and request.path != '/admin/login' and not is_admin():
+                return jsonify({'error': 'Unauthorized'}), 401
+            return jsonify({'error': 'Сторінка застаріла. Оновіть її та спробуйте ще раз.', 'code': 'csrf'}), 400, {'X-CSRF-Failed': '1'}
+        return render_template('csrf_error.html'), 400
+
+
+@app.route('/api/csrf-token')
+def csrf_token_api():
+    """Token for static/csrf.js. Same-origin only: there is no CORS header, so another site cannot read the answer."""
+    from flask_wtf.csrf import generate_csrf
+    return jsonify({'token': generate_csrf()})
+
+ORDER_STATUSES = ('нове', 'підтверджено', 'відправлено', 'доставлено', 'скасовано')
+PRODUCT_TYPES = ('інше', 'футболка', 'поло', 'сорочка', 'худі', 'светр', 'джинси', 'штани', 'шорти', 'куртка', 'сукня', 'кросівки', 'взуття', 'аксесуари')
+
+
+def _order_lines(order):
+    """Lines of an order for the admin table. Old orders may hold another format: never let one break the page."""
+    try:
+        rows = json.loads(order.items or '[]')
+    except ValueError:
+        return []
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+# === ADMIN ===   (login, logout, accounts, sessions: admin_accounts.py)
 @app.route('/admin')
 def admin_dashboard():
-    if not session.get('admin'):
+    if not is_admin():
         return redirect(url_for('admin_login_page'))
     categories = Category.query.all()
     products = Product.query.all()
     orders = Order.query.order_by(Order.created_at.desc()).all()
-    return render_template('admin_dashboard.html', categories=categories, products=products, orders=orders)
+    waiting = (db.session.query(NotificationSubscriber, Product).join(Product, Product.id == NotificationSubscriber.product_id)
+               .filter(NotificationSubscriber.notified.isnot(True)).order_by(NotificationSubscriber.id.desc()).limit(200).all())
+    brand_names = [b.name for b in catalog_ns.Brand.query.filter_by(is_active=True).order_by(catalog_ns.Brand.name)]
+    return render_template('admin_dashboard.html', categories=categories, products=products, orders=orders,
+                           statuses=ORDER_STATUSES, types=PRODUCT_TYPES, brand_names=brand_names, order_lines=_order_lines,
+                           customers=User.query.order_by(User.id.desc()).limit(500).all(), waiting=waiting,
+                           subscribers=EmailSubscriber.query.order_by(EmailSubscriber.id.desc()).limit(500).all())
 
 @app.route('/api/orders/<int:order_id>/status', methods=['POST'])
-@csrf.exempt
-def update_order_status(order_id):
-    if not session.get('admin'):
+def update_order_status(order_id):      # Phase 2E: CSRF-protected (it can cancel paid orders); dashboard sends X-CSRFToken
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
-    order = Order.query.get_or_404(order_id)
-    data = request.get_json()
-    order.status = data.get('status', order.status)
-    db.session.commit()
-    return jsonify({'success': True})
+    order = Order.query.filter_by(id=order_id).with_for_update().first_or_404()
+    data = request.get_json(silent=True) or {}
+    new_status = data.get('status', order.status)
+    if new_status not in ORDER_STATUSES:
+        return jsonify({'error': 'Невідомий статус'}), 400
+    from catalog.storefront import apply_status_change, StockError
+    try:
+        apply_status_change(db, catalog_ns, order, new_status)   # cancel returns reserved stock exactly once
+        db.session.commit()
+    except StockError as e:
+        db.session.rollback()
+        return jsonify({'error': 'Неможливо відновити замовлення: ' + e.message}), 409
+    # cancelling an order that was already paid does NOT refund it: the shop must return the money manually
+    return jsonify({'success': True, 'refund_required': new_status == 'скасовано' and order.payment_status == 'paid'})
+
 
 # === PRODUCTS API ===
 @app.route('/api/products', methods=['GET', 'POST'])
-@csrf.exempt
 def api_products():
     if request.method == 'POST':
-        if not session.get('admin'):
+        if not is_admin():
             return jsonify({'error': 'Unauthorized'}), 401
         try:
             data = request.get_json()
@@ -1089,26 +1442,51 @@ def api_products():
     return jsonify([{'id': p.id, 'name': p.name, 'price': p.price, 'image_url': p.image_url or '', 'brand': p.brand} for p in Product.query.all()])
 
 @app.route('/api/products/<int:product_id>', methods=['PUT', 'DELETE'])
-@csrf.exempt
 def api_product(product_id):
-    product = Product.query.get_or_404(product_id)
-    if not session.get('admin'):
+    if not is_admin():
+        Product.query.get_or_404(product_id)
         return jsonify({'error': 'Unauthorized'}), 401
+    product = Product.query.filter_by(id=product_id).with_for_update().first_or_404()     # row lock: orders wait, stock is not lost
     if request.method == 'PUT':
-        data = request.get_json()
+        data = request.get_json(silent=True) or {}
+        if 'price' in data:
+            try:
+                data['price'] = float(data['price'])
+            except (TypeError, ValueError):
+                data['price'] = 0
+            if not 0 < data['price'] < 10 ** 8:          # also rejects NaN
+                return jsonify({'error': 'Ціна має бути більшою за нуль'}), 400
         product.name = data.get('name', product.name)
         product.description = data.get('description', product.description)
         product.price = data.get('price', product.price)
-        product.stock = data.get('stock', product.stock)
-        product.brand = data.get('brand', product.brand)
-        product.sizes = data.get('sizes', product.sizes)
+        if product.managed:
+            # variant-managed product: legacy stock/sizes/brand are read-only here (edit in /admin/catalog/)
+            ignored = [k for k in ('stock', 'sizes', 'brand') if k in data and data[k] != getattr(product, k)]
+        else:
+            ignored = []
+            if 'stock' in data:
+                try:
+                    new_stock, seen = int(data['stock']), int(data.get('stock_was', product.stock or 0))
+                except (TypeError, ValueError):
+                    return jsonify({'error': 'Залишок має бути цілим числом'}), 400
+                if not 0 <= new_stock <= 1_000_000:
+                    return jsonify({'error': 'Залишок не може бути від\'ємним'}), 400
+                if (product.stock or 0) != seen:        # an order changed it after the form was opened
+                    return jsonify({'error': f'Залишок щойно змінився через замовлення: зараз {product.stock or 0}. Оновіть сторінку й перевірте кількість.'}), 409
+                product.stock = new_stock
+            product.brand = data.get('brand', product.brand)
+            product.sizes = data.get('sizes', product.sizes)
         product.gender = data.get('gender', product.gender)
         product.type = data.get('type', product.type)
         if 'image_url' in data:
             product.image_url = data['image_url']
         db.session.commit()
-        return jsonify({'success': True})
+        return jsonify({'success': True, 'ignored_fields': ignored})
     if request.method == 'DELETE':
+        # reviews and "tell me when in stock" requests have a foreign key to the product: without this the delete ended in a 500.
+        # Orders keep their own copy of the lines and are not touched.
+        for dependent in (Review, NotificationSubscriber):
+            dependent.query.filter_by(product_id=product.id).delete()
         db.session.delete(product)
         db.session.commit()
         return jsonify({'success': True})
@@ -1331,12 +1709,11 @@ def extract_images_from_url(url, soup, html):
                 if idx + 1 < len(path_parts):
                     handle = path_parts[idx + 1].split('?')[0]
                     json_url = f"{parsed_u.scheme}://{parsed_u.netloc}/products/{handle}.json"
-                    r = requests.get(json_url, headers={
-                        'User-Agent': 'Mozilla/5.0',
-                        'Accept': 'application/json'
-                    }, timeout=10)
-                    if r.status_code == 200:
-                        pdata = r.json().get('product', {})
+                    import safe_http
+                    r = safe_http.fetch(json_url, {'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json'},
+                                        max_bytes=PAGE_MAX_BYTES, timeout=10)
+                    if r.status == 200:
+                        pdata = json_lib.loads(r.text).get('product', {})
                         for img in pdata.get('images', []):
                             src = img.get('src', '')
                             if src:
@@ -1434,9 +1811,24 @@ def extract_images_from_url(url, soup, html):
     return _clean_images(images, url)
 
 
+PAGE_MAX_BYTES = 6 * 1024 * 1024
+
+
+def _fetch_via_jina(url):
+    """Third-party renderer for JavaScript pages. The URL itself was checked before it is disclosed to that service."""
+    import safe_http
+    try:
+        r = safe_http.fetch(f'https://r.jina.ai/{url}', {'Accept': 'text/html,application/xhtml+xml', 'X-Return-Format': 'html'},
+                            max_bytes=PAGE_MAX_BYTES, timeout=30)
+        return r.text if r.status == 200 else None
+    except safe_http.FetchError:
+        return None
+
+
 def _fetch_with_fallback(url):
-    """Спробує отримати HTML різними способами"""
-    
+    """Спробує отримати HTML різними способами. Raises safe_http.BlockedAddress for a forbidden address."""
+    import safe_http
+    safe_http.check_url(url)          # before anything is fetched or sent to a third party
     url_lower = url.lower()
     
     # JS-сайти — одразу через Jina (рендерить JS)
@@ -1445,19 +1837,11 @@ def _fetch_with_fallback(url):
                 'calvinklein', 'tommyhilfiger', 'boss', 'diesel',
                 'shopify', 'myshopify', 'quellogiusto', 'sneakers']
     
-    use_jina_first = any(s in url_lower for s in js_sites)
-    
+    use_jina_first = any(x in url_lower for x in js_sites)
     if use_jina_first:
-        try:
-            jina_url = f'https://r.jina.ai/{url}'
-            resp = requests.get(jina_url, headers={
-                'Accept': 'text/html,application/xhtml+xml',
-                'X-Return-Format': 'html'
-            }, timeout=30)
-            if resp.status_code == 200 and len(resp.text) > 500:
-                return resp.text, 'jina'
-        except Exception:
-            pass
+        html = _fetch_via_jina(url)
+        if html and len(html) > 500:
+            return html, 'jina'
     
     # Звичайний запит з реалістичними headers
     headers_list = [
@@ -1486,24 +1870,19 @@ def _fetch_with_fallback(url):
     
     for headers in headers_list:
         try:
-            resp = requests.get(url, headers=headers, timeout=20, allow_redirects=True)
-            if resp.status_code == 200 and len(resp.text) > 500:
-                return resp.text, None
-        except Exception:
+            resp = safe_http.fetch(url, headers, max_bytes=PAGE_MAX_BYTES, timeout=20)
+        except safe_http.BlockedAddress:
+            raise                     # e.g. a redirect into a private network: do not try again another way
+        except safe_http.FetchError:
             continue
+        if resp.status == 200 and len(resp.text) > 500:
+            return resp.text, None
     
     # Jina як останній fallback
     if not use_jina_first:
-        try:
-            jina_url = f'https://r.jina.ai/{url}'
-            resp = requests.get(jina_url, headers={
-                'Accept': 'text/html,application/xhtml+xml',
-                'X-Return-Format': 'html'
-            }, timeout=30)
-            if resp.status_code == 200:
-                return resp.text, 'jina'
-        except Exception:
-            pass
+        html = _fetch_via_jina(url)
+        if html:
+            return html, 'jina'
     
     return None, 'failed'
 
@@ -1526,14 +1905,15 @@ def _translate_to_ukrainian(text):
 
 
 @app.route('/api/parse-url', methods=['POST'])
-@csrf.exempt
 def parse_product_url():
-    if not session.get('admin'):
+    import safe_http
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
-    data = request.get_json()
-    url = data.get('url', '')
-    if not url:
+    data = request.get_json(silent=True)
+    url = data.get('url') if isinstance(data, dict) else None
+    if not isinstance(url, str) or not url.strip():
         return jsonify({'error': 'URL is required'}), 400
+    url = url.strip()
     try:
         html, source = _fetch_with_fallback(url)
         
@@ -1660,19 +2040,25 @@ def parse_product_url():
             'price': price,
             'source': source or 'direct'
         })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except safe_http.FetchError as e:
+        return jsonify({'error': e.public}), 400
+    except Exception:
+        app.logger.exception('parse-url failed')
+        return jsonify({'error': 'Не вдалося розібрати сторінку.'}), 500
 
 # === USER AUTH ===
 @app.route('/register', methods=['GET', 'POST'])
-@limiter.limit("5 per hour")
-@csrf.exempt
+@limiter.limit("5 per hour", methods=["POST"])
 def register():
     if request.method == 'POST':
         data = request.get_json() if request.is_json else request.form
-        email = data.get('email')
+        email = str(data.get('email') or '').strip()
         password = data.get('password')
         name = data.get('name', '')
+        # Orders placed without an e-mail are stored with ''. An account with an empty e-mail used to list all of them.
+        if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', email) or not isinstance(password, str) or len(password) < 6:
+            message = 'Вкажіть коректний email і пароль від 6 символів'
+            return (jsonify({'error': message}), 400) if request.is_json else (render_template('register.html', error=message), 400)
         
         if User.query.filter_by(email=email).first():
             if request.is_json:
@@ -1682,6 +2068,7 @@ def register():
         user = User(email=email, password_hash=generate_password_hash(password), name=name)
         db.session.add(user)
         db.session.commit()
+        session.pop('csrf_token', None)        # a token known before signing in is not valid afterwards
         session['user_id'] = user.id
         session['user_name'] = user.name or user.email
         
@@ -1691,8 +2078,7 @@ def register():
     return render_template('register.html')
 
 @app.route('/login', methods=['GET', 'POST'])
-@limiter.limit("10 per minute")
-@csrf.exempt
+@limiter.limit("10 per minute", methods=["POST"])
 def login():
     if request.method == 'POST':
         data = request.get_json() if request.is_json else request.form
@@ -1701,11 +2087,14 @@ def login():
         user = User.query.filter_by(email=email).first()
         
         if user and check_password_hash(user.password_hash, password):
+            session.pop('csrf_token', None)
             session['user_id'] = user.id
             session['user_name'] = user.name or user.email
             
-            # Redirect до попередньої сторінки якщо є
-            redirect_url = request.args.get('redirect') or url_for('account')
+            # Redirect до попередньої сторінки якщо є (лише в межах сайту: '//evil' та 'https://evil' відкидаються)
+            redirect_url = request.args.get('redirect') or ''
+            if not re.match(r'^/(?![/\\])[^\x00-\x20\\]*$', redirect_url):
+                redirect_url = url_for('account')
             
             if request.is_json:
                 return jsonify({'success': True, 'redirect': redirect_url})
@@ -1716,8 +2105,11 @@ def login():
         return render_template('login.html', error='Невірний email або пароль')
     return render_template('login.html')
 
-@app.route('/logout')
+@app.route('/logout', methods=['GET', 'POST'])
 def logout():
+    if request.method == 'GET':                # a link or picture on another site must not sign the customer out
+        return redirect(url_for('account'))
+    session.pop('csrf_token', None)
     session.pop('user_id', None)
     session.pop('user_name', None)
     return redirect(url_for('index'))
@@ -1727,7 +2119,7 @@ def account():
     if not session.get('user_id'):
         return redirect(url_for('login'))
     user = User.query.get(session['user_id'])
-    orders = Order.query.filter_by(customer_email=user.email).order_by(Order.created_at.desc()).all()
+    orders = [] if not (user.email or '').strip() else Order.query.filter_by(customer_email=user.email).order_by(Order.created_at.desc()).all()
     return render_template('account.html', user=user, orders=orders)
 
 @app.route('/account/update', methods=['POST'])
@@ -1742,9 +2134,76 @@ def account_update():
     session['user_name'] = user.name
     return jsonify({'success': True})
 
+from catalog import schema as _catalog_schema  # noqa: E402
+import click  # noqa: E402
+
+
+@app.cli.group('payments')
+def payments_cli():
+    """LiqPay maintenance commands (local/ops use)."""
+
+
+@payments_cli.command('check-config')
+def payments_check_config():
+    """Report whether LiqPay is configured. Prints booleans only, never key values."""
+    for k, v in payments.config_report().items():
+        click.echo(f'{k}: {v}')
+
+
+def _run_job(job, apply, limit, fail_on_unavailable, **kw):
+    if apply and not payments.is_configured():
+        raise click.ClickException('LiqPay is not configured: refusing to run with --apply without a payment-status check.')
+    report = job(db, catalog_ns, apply=apply, limit=limit, notifier=_after_payment, **kw)
+    for row in report:                                         # order id + action only: no personal data, no secrets
+        click.echo(json.dumps(row, ensure_ascii=False))
+    counts = payments.summarize(report)
+    click.echo(json.dumps({'mode': 'apply' if apply else 'dry-run', 'summary': counts}, ensure_ascii=False))
+    if fail_on_unavailable and any(k in counts for k in ('skipped_status_unavailable', 'aborted_status_unavailable')):
+        raise SystemExit(3)        # lets a scheduler alert on a LiqPay outage; nothing was released blindly
+
+
+@payments_cli.command('release-expired')
+@click.option('--apply', is_flag=True, help='Actually release. Default is a dry run that only lists candidates and calls nothing.')
+@click.option('--limit', default=50, show_default=True)
+@click.option('--fail-on-unavailable', is_flag=True, help='Exit with code 3 if LiqPay could not be reached for some orders.')
+def payments_release_expired(apply, limit, fail_on_unavailable):
+    """Cancel ONLINE orders whose payment window ended AND that LiqPay confirms as unpaid; returns their stock once."""
+    _run_job(payments.release_expired, apply, limit, fail_on_unavailable)
+
+
+@payments_cli.command('reconcile')
+@click.option('--apply', is_flag=True, help='Actually update orders. Default is a dry run.')
+@click.option('--limit', default=50, show_default=True)
+@click.option('--min-age', default=3, show_default=True, help='Only orders older than this many minutes.')
+@click.option('--fail-on-unavailable', is_flag=True)
+def payments_reconcile(apply, limit, min_age, fail_on_unavailable):
+    """Ask LiqPay about unpaid online orders and mark them paid if LiqPay says so (recovers lost callbacks). Never cancels."""
+    _run_job(payments.reconcile_pending, apply, limit, fail_on_unavailable, min_age_minutes=min_age)
+
+
+from catalog.cli import register as _register_catalog_cli  # noqa: E402
+_register_catalog_cli(app, db, Category, catalog_models)
+from catalog.admin import register_admin as _register_catalog_admin  # noqa: E402
+catalog_ns = type('M', (), dict(db=db, Category=Category, Product=Product, Order=Order, PaymentEvent=PaymentEvent, AdminAuditLog=AdminAuditLog, **vars(catalog_models)))
+_register_catalog_admin(app, db, catalog_ns)
+import admin_accounts as _admin_accounts  # noqa: E402
+_admin_accounts.register(app, db, AdminUser, AdminSession, AdminLoginAttempt, AdminAuditLog, limiter)
+import payments_admin as _payments_admin  # noqa: E402
+_payments_admin.register(app, db, catalog_ns, notify=_after_payment)
+
+# CLEVER_SKIP_STARTUP_TASKS=1 is ONLY for running `flask db ...` against a legacy schema
+# (import-time create_all/seeds/ALTERs would otherwise run before the migration).
+_SKIP_STARTUP = os.environ.get('CLEVER_SKIP_STARTUP_TASKS', '').strip().lower() in ('1', 'true', 'yes')
+
 with app.app_context():
+  if not _SKIP_STARTUP:
+    _state = _catalog_schema.schema_state(db.engine)
+    if _state == 'outdated':
+        raise RuntimeError(_catalog_schema.OUTDATED_MESSAGE)
     db.create_all()
-    
+    if _state == 'fresh':
+        _catalog_schema.stamp_head(db.engine)   # brand-new DB is created at head; never stamp a legacy DB
+
     # Migrate: add slug column if it doesn't exist (PostgreSQL)
     try:
         from sqlalchemy import text, inspect
@@ -1787,11 +2246,12 @@ with app.app_context():
         print(f"NotificationSubscriber migration check: {e}")
     
     # Ensure all default categories exist
-    default_categories = ['Одяг', 'Взуття', 'Аксесуари']
+    from catalog.taxonomy import TAXONOMY as _TAXONOMY
+    default_categories = {root: slug for root, slug, _children in _TAXONOMY}
     existing = [c.name for c in Category.query.all()]
-    for cat_name in default_categories:
+    for cat_name, cat_slug in default_categories.items():
         if cat_name not in existing:
-            db.session.add(Category(name=cat_name))
+            db.session.add(Category(name=cat_name, slug=cat_slug))
     db.session.commit()
 
 # === PRODUCT IMPORT ===
@@ -1800,7 +2260,7 @@ from product_import import generate_import_template, parse_import_file, execute_
 @app.route('/api/import/template')
 def import_template():
     """Download Excel import template with validation."""
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     categories = [c.name for c in Category.query.all()]
     template_bytes = generate_import_template(categories)
@@ -1811,10 +2271,9 @@ def import_template():
     )
 
 @app.route('/api/import/preview', methods=['POST'])
-@csrf.exempt
 def import_preview():
     """Parse uploaded file and return preview JSON with normalized names."""
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     if 'file' not in request.files:
         return jsonify({'error': 'Файл не обрано'}), 400
@@ -1843,10 +2302,9 @@ def import_preview():
     })
 
 @app.route('/api/import/execute', methods=['POST'])
-@csrf.exempt
 def import_execute():
     """Execute the import from uploaded file."""
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     if 'file' not in request.files:
         return jsonify({'error': 'Файл не обрано'}), 400
@@ -1883,10 +2341,9 @@ def import_execute():
     })
 
 @app.route('/api/import/photo-search', methods=['POST'])
-@csrf.exempt
 def import_photo_search():
     """Search photos via Google CSE or generate manual links. Supports batch mode."""
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     from product_import import get_products_without_photos
 
@@ -1984,11 +2441,11 @@ def _search_photos(queries: list) -> list:
                             'source': item.get('source', ''),
                         })
                 else:
-                    last_error = f'SerpAPI HTTP {resp.status_code}: {resp.text[:200]}'
+                    last_error = f'SerpAPI HTTP {resp.status_code}'
                 if results:
                     break
             except Exception as e:
-                last_error = f'SerpAPI error: {str(e)}'
+                last_error = f'SerpAPI недоступний ({type(e).__name__})'      # str(e) contains the request URL with the API key
                 continue
         if results:
             return results
@@ -1999,10 +2456,9 @@ def _search_photos(queries: list) -> list:
             'search_url': f'https://www.google.com/search?q={q.replace(" ", "+")}&tbm=isch'} for q in queries]
 
 @app.route('/api/import/photo-stats')
-@csrf.exempt
 def import_photo_stats():
     """Get photo statistics for all products."""
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     total = Product.query.count()
     with_photo = Product.query.filter(
@@ -2017,56 +2473,29 @@ def import_photo_stats():
     })
 
 @app.route('/api/import/set-photo', methods=['POST'])
-@csrf.exempt
 def import_set_photo():
     """Download image from URL, save locally, attach to product."""
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
     product_id = data.get('product_id')
-    image_url = (data.get('image_url') or '').strip()
+    image_url = str(data.get('image_url') or '').strip()
     if not product_id or not image_url:
         return jsonify({'error': 'product_id та image_url обов\'язкові'}), 400
     product = Product.query.get(product_id)
     if not product:
         return jsonify({'error': 'Товар не знайдено'}), 404
 
-    # If URL is already local — just save
-    if image_url.startswith('/static/'):
-        product.image_url = image_url
-        db.session.commit()
-        return jsonify({'success': True, 'url': image_url})
-
-    # Download and save locally via proxy
-    try:
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            'Accept': 'image/*',
-        }
-        resp = requests.get(image_url, headers=headers, timeout=15, stream=True, allow_redirects=True)
-        if resp.status_code != 200:
-            return jsonify({'error': f'Не вдалося завантажити (HTTP {resp.status_code})'}), 400
-
-        content_type = resp.headers.get('content-type', 'image/jpeg').lower()
-        ext = 'webp' if 'webp' in content_type else 'png' if 'png' in content_type else 'jpg'
-        filename = f"{int(datetime.utcnow().timestamp())}_{product.id}.{ext}"
-        filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-
-        with open(filepath, 'wb') as f:
-            for chunk in resp.iter_content(8192):
-                if chunk:
-                    f.write(chunk)
-
-        if os.path.getsize(filepath) < 500:
-            os.remove(filepath)
-            return jsonify({'error': 'Файл занадто малий'}), 400
-
-        local_url = url_for('static', filename='uploads/' + filename)
-        product.image_url = local_url
-        db.session.commit()
-        return jsonify({'success': True, 'url': local_url})
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    if _is_local_upload(image_url):
+        local_url = image_url
+    else:
+        local_url, error, status = _save_remote_image(image_url)
+        if error:
+            return jsonify({'error': error}), status
+    product.image_url = local_url
+    db.session.commit()
+    return jsonify({'success': True, 'url': local_url})
 
 # === HEALTH CHECK ===
 @app.route('/api/health')
@@ -2075,43 +2504,30 @@ def health_check():
     """Health check endpoint for monitoring."""
     try:
         from sqlalchemy import text as sa_text
-        product_count = db.session.execute(
-            sa_text("SELECT COUNT(*) FROM product")
-        ).scalar()
-        order_count = db.session.execute(
-            sa_text('SELECT COUNT(*) FROM "order"')
-        ).scalar()
-        return jsonify({
-            "status": "ok",
-            "database": "connected",
-            "timestamp": datetime.utcnow().isoformat() + "Z",
-            "product_count": product_count,
-            "order_count": order_count
-        }), 200
+        db.session.execute(sa_text("SELECT 1"))
+        return jsonify({"status": "ok", "database": "connected", "timestamp": datetime.utcnow().isoformat() + "Z"}), 200      # no order or product counts: the address is public
     except Exception as e:
         return jsonify({
             "status": "error",
             "database": "disconnected",
-            "error": str(e),
             "timestamp": datetime.utcnow().isoformat() + "Z"
         }), 503
 
 # === EMAIL SUBSCRIPTION ===
 @app.route('/api/subscribe', methods=['POST'])
 @limiter.limit("3 per hour")
-@csrf.exempt
 def subscribe_email():
-    data = request.get_json()
-    email = data.get('email')
-    
-    if not email:
-        return jsonify({'error': 'Email обов\'язковий'}), 400
-    
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    email = str(data.get('email') or '').strip().lower()
+    if len(email) > 200 or not re.fullmatch(r'[^@\s<>"\']+@[^@\s<>"\']+\.[^@\s<>"\']{2,}', email):
+        return jsonify({'error': 'Вкажіть правильний email'}), 400
+
     existing = EmailSubscriber.query.filter_by(email=email).first()
     if existing:
         return jsonify({'message': 'Ви вже підписані!'}), 200
     
-    subscriber = EmailSubscriber(email=email, source=data.get('source', 'popup'))
+    subscriber = EmailSubscriber(email=email, source=str(data.get('source') or 'site')[:100])
     db.session.add(subscriber)
     db.session.commit()
     
@@ -2119,7 +2535,6 @@ def subscribe_email():
 
 # === NOTIFICATION SUBSCRIPTION ===
 @app.route('/api/notify', methods=['POST'])
-@csrf.exempt
 @limiter.limit("10 per minute")
 def subscribe_notification():
     data = request.get_json()
@@ -2158,7 +2573,6 @@ def subscribe_notification():
 # === REVIEWS ===
 @app.route('/api/products/<int:product_id>/reviews', methods=['GET', 'POST'])
 @limiter.limit("10 per hour", methods=["POST"])
-@csrf.exempt
 def product_reviews(product_id):
     if request.method == 'POST':
         # Перевірка авторизації
@@ -2226,10 +2640,14 @@ def blog_post(slug):
 
 # === PROMO CODES ===
 @app.route('/api/promo/validate', methods=['POST'])
+@limiter.limit("30 per minute")   # slows down guessing of promo codes
 def validate_promo():
-    data = request.get_json()
-    code = data.get('code', '').upper()
-    order_amount = float(data.get('amount', 0))
+    data = request.get_json(silent=True) or {}
+    code = str(data.get('code', '')).strip().upper()
+    try:
+        order_amount = float(data.get('amount', 0))
+    except (TypeError, ValueError):
+        return jsonify({'valid': False, 'message': 'Некоректна сума'}), 400
     
     promo = PromoCode.query.filter_by(code=code).first()
     if not promo:
@@ -2250,25 +2668,46 @@ def validate_promo():
 
 @app.route('/api/promo/create', methods=['POST'])
 def create_promo():
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     
-    data = request.get_json()
-    promo = PromoCode(
-        code=data['code'].upper(),
-        discount_type=data['discount_type'],
-        discount_value=float(data['discount_value']),
-        min_order_amount=float(data.get('min_order_amount', 0)),
-        max_uses=int(data.get('max_uses', 0)),
-        valid_until=datetime.strptime(data['valid_until'], '%Y-%m-%d') if data.get('valid_until') else None
-    )
+    data = request.get_json(silent=True) or {}
+    try:
+        code = str(data.get('code', '')).strip().upper()
+        kind, value = data.get('discount_type'), float(data.get('discount_value', 0))
+        minimum, uses = float(data.get('min_order_amount') or 0), int(data.get('max_uses') or 0)
+        # "valid until" is a date: the code works through the end of that day
+        until = datetime.strptime(data['valid_until'], '%Y-%m-%d') + timedelta(days=1, seconds=-1) if data.get('valid_until') else None
+    except (TypeError, ValueError):
+        return jsonify({'error': 'Перевірте числа й дату'}), 400
+    if not code or len(code) > 50:
+        return jsonify({'error': 'Вкажіть код (до 50 символів)'}), 400
+    # "not >" also rejects NaN
+    if kind not in ('percent', 'fixed') or not 0 < value <= (100 if kind == 'percent' else 10 ** 7) or not 0 <= minimum <= 10 ** 9 or uses < 0:
+        return jsonify({'error': 'Некоректна знижка або обмеження'}), 400
+    if PromoCode.query.filter_by(code=code).first():
+        return jsonify({'error': 'Такий промокод уже є'}), 409
+    promo = PromoCode(code=code, discount_type=kind, discount_value=value, min_order_amount=minimum, max_uses=uses, valid_until=until)
     db.session.add(promo)
     db.session.commit()
     return jsonify({'success': True, 'id': promo.id})
 
+@app.route('/api/promo/<int:promo_id>/active', methods=['POST'])
+def set_promo_active(promo_id):
+    if not is_admin():
+        return jsonify({'error': 'Unauthorized'}), 401
+    active = (request.get_json(silent=True) or {}).get('active')
+    if not isinstance(active, bool):
+        return jsonify({'error': 'Вкажіть active: true або false'}), 400
+    promo = PromoCode.query.get_or_404(promo_id)
+    promo.active = active
+    db.session.commit()
+    return jsonify({'success': True, 'active': promo.active})
+
+
 @app.route('/api/promo/list', methods=['GET'])
 def list_promos():
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     
     promos = PromoCode.query.order_by(PromoCode.created_at.desc()).all()
@@ -2304,10 +2743,12 @@ def spend_bonus():
     if not session.get('user_id'):
         return jsonify({'error': 'Unauthorized'}), 401
     
-    data = request.get_json()
-    points_to_spend = int(data.get('points', 0))
+    data = request.get_json(silent=True)
+    points_to_spend = data.get('points') if isinstance(data, dict) else None
+    if isinstance(points_to_spend, bool) or not isinstance(points_to_spend, int) or points_to_spend <= 0:
+        return jsonify({'error': 'Некоректна кількість бонусів'}), 400        # a negative amount used to ADD points
     
-    user_bonus = UserBonus.query.filter_by(user_id=session['user_id']).first()
+    user_bonus = UserBonus.query.filter_by(user_id=session['user_id']).with_for_update().first()
     if not user_bonus or user_bonus.points < points_to_spend:
         return jsonify({'error': 'Недостатньо бонусів'}), 400
     
@@ -2326,53 +2767,51 @@ def api_categories():
     return jsonify([{'id': c.id, 'name': c.name} for c in categories])
 
 @app.route('/api/categories', methods=['POST'])
-@csrf.exempt
 def api_categories_create():
-    if not session.get('admin'):
+    if not is_admin():
         return jsonify({'error': 'Unauthorized'}), 401
     data = request.get_json()
     name = data.get('name', '').strip()
     if not name:
         return jsonify({'error': 'Назва обов\'язкова'}), 400
-    if Category.query.filter_by(name=name).first():
+    from catalog.keys import normalize_key
+    if Category.query.filter_by(parent_id=None, name_key=normalize_key(name)).first() or Category.query.filter_by(name=name).first():
         return jsonify({'error': 'Категорія вже існує'}), 400
     cat = Category(name=name)
     db.session.add(cat)
-    db.session.commit()
+    try:
+        db.session.commit()
+    except Exception:   # race with the unique index (name_key / slug)
+        db.session.rollback()
+        return jsonify({'error': 'Категорія вже існує'}), 400
     return jsonify({'id': cat.id, 'name': cat.name})
 
 # === SEARCH API ===
 @app.route('/api/search', methods=['GET'])
 def search_products():
-    query = request.args.get('q', '').lower()
-    if not query or len(query) < 2:
+    """Live suggestions in the header: same matching rules as the catalog (catalog/storefront.py)."""
+    import storefront_ui
+    from catalog import storefront as sf
+    query = ' '.join((request.args.get('q') or '').split())
+    if len(query) < 2:
         return jsonify([])
-    
-    products = Product.query.filter(
-        db.or_(
-            Product.name.ilike(f'%{query}%'),
-            Product.brand.ilike(f'%{query}%'),
-            Product.description.ilike(f'%{query}%')
-        )
-    ).limit(20).all()
-    
-    return jsonify([{
-        'id': p.id,
-        'name': p.name,
-        'brand': p.brand,
-        'price': p.price,
-        'image_url': p.image_url or '',
-        'stock': p.stock
-    } for p in products])
+    found = sf.query_catalog(catalog_ns, {'q': query}, per_page=8)['products']
+    return jsonify([{'id': p.id, 'name': p.name, 'brand': storefront_ui.brand_name(p), 'price': p.availability['price'],
+                     'price_from': p.availability['price_from'], 'state': p.availability['state'], 'image_url': p.main_image or '',
+                     'url': url_for('product', slug_or_id=p.slug or p.id), 'kind': storefront_ui.garment_kind(p)} for p in found])
 
 # === SITEMAP ===
+@app.route('/robots.txt')
+def robots_txt():
+    return app.send_static_file('robots.txt')      # crawlers only look at the site root
+
 @app.route('/sitemap.xml')
 def sitemap():
     from flask import make_response
     
     pages = []
     # Статичні сторінки
-    static_pages = ['index', 'brands', 'contacts', 'delivery_page', 'returns_page', 'oferta_page', 'privacy_page', 'blog_list']
+    static_pages = ['index', 'catalog', 'brands', 'about', 'contacts', 'delivery_page', 'returns_page', 'oferta_page', 'privacy_page', 'blog_list']
     for page in static_pages:
         pages.append({
             'loc': url_for(page, _external=True),

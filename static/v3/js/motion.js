@@ -1,0 +1,33 @@
+/* CLEVER V3 · motion layer: menu, split text, reveals, tilt, hero canvas (approved prototype, now on server-rendered pages) */
+// ---------- menu
+let mo=false;const menuOpen=()=>mo;$('#mb').onclick=()=>menu(!mo);$('#mn').onclick=e=>{if(e.target.closest('a'))menu(false)};$('#mn').inert=true;
+function menu(o){mo=o;$('#mn').inert=!o;if(o)search(false);$('#mb').textContent=o?'Закрити':'Меню';$('#mb').setAttribute('aria-expanded',String(o));const m=$('#mn');if(!A){m.style.visibility=o?'visible':'hidden';return}lenis&&(o?lenis.stop():lenis.start());
+if(o){m.style.visibility='visible';gsap.to(m,{yPercent:0,duration:.7,ease:'expo.inOut'});gsap.fromTo('#mn a span',{yPercent:110},{yPercent:0,duration:.8,stagger:.06,delay:.3,ease:'power4.out'})}else gsap.to(m,{yPercent:-100,duration:.6,ease:'expo.inOut',onComplete:()=>m.style.visibility='hidden'})}
+// ---------- split / helpers
+function split(el,chars){const t=el.textContent.trim(),parts=chars?[...t]:t.split(/\s+/);el.setAttribute('aria-label',t);el.innerHTML=parts.map(w=>`<span class="sw" aria-hidden="true"><span class="si">${esc(w)}</span></span>`).join(chars?'':' ');return $$('.si',el)}
+function bind(root){if(!A||!FINE)return;$$('.card',root).forEach(c=>{const t=$('.tl',c),rx=gsap.quickTo(t,'rotationX',{duration:.5,ease:'power3'}),ry=gsap.quickTo(t,'rotationY',{duration:.5,ease:'power3'});let r;c.addEventListener('pointerenter',()=>{r=c.getBoundingClientRect();t.style.willChange='transform'});c.addEventListener('pointermove',e=>{if(!r)return;ry(((e.clientX-r.left)/r.width-.5)*14);rx(-((e.clientY-r.top)/r.height-.5)*14)});c.addEventListener('pointerleave',()=>{rx(0);ry(0);r=null;setTimeout(()=>{t.style.willChange=''},600)})})}
+function reveal(root){
+$$('[data-split]',root).forEach(el=>{const s=split(el);gsap.set(s,{yPercent:115});ScrollTrigger.create({trigger:el,start:'top 90%',once:true,onEnter:()=>gsap.to(s,{yPercent:0,duration:1.1,ease:'power4.out',stagger:.05,delay:D})})});
+const r=$$('[data-r]',root);gsap.set(r,{opacity:0,y:36});ScrollTrigger.batch(r,{start:'top 94%',once:true,onEnter:b=>gsap.to(b,{opacity:1,y:0,duration:.9,stagger:.09,ease:'power3.out',delay:D})});
+$$('[data-p]',root).forEach(el=>gsap.fromTo(el,{yPercent:-7},{yPercent:7,ease:'none',scrollTrigger:{trigger:el.parentNode,start:'top bottom',end:'bottom top',scrub:true}}));
+$$('[data-clip]',root).forEach(el=>{gsap.set(el,{clipPath:'inset(10% 6% 10% 6%)'});ScrollTrigger.create({trigger:el,start:'top 92%',once:true,onEnter:()=>gsap.to(el,{clipPath:'inset(0% 0% 0% 0%)',duration:1.2,ease:'expo.out',delay:D,clearProps:'clipPath'})})});
+$$('[data-count]',root).forEach(el=>{const o={v:0},n=+el.dataset.count;ScrollTrigger.create({trigger:el,start:'top 92%',once:true,onEnter:()=>gsap.to(o,{v:n,duration:1.8,ease:'power2.out',onUpdate:()=>el.textContent=Math.round(o.v)})})});
+$$('.mag',root).forEach(b=>{if(!FINE)return;const x=gsap.quickTo(b,'x',{duration:.5,ease:'power3'}),y=gsap.quickTo(b,'y',{duration:.5,ease:'power3'});b.addEventListener('pointermove',e=>{const r=b.getBoundingClientRect();x((e.clientX-r.left-r.width/2)*.25);y((e.clientY-r.top-r.height/2)*.4)});b.addEventListener('pointerleave',()=>{x(0);y(0)})});
+bind(root)}
+// ---------- hero cloth canvas
+function cloth(cv,still){const x=cv.getContext('2d');let w,h,mx=-999,my=-999,t=0,vis=true,last=0,ema=0;const touch=!FINE;let N=touch?16:24;const ST=touch?30:24,SC=touch?1:.8,dpr=(touch?1:Math.min(devicePixelRatio||1,1.25))*SC;
+function rs(){w=cv.clientWidth;h=cv.clientHeight;cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);x.setTransform(dpr,0,0,dpr,0,0)}rs();let rt;const onR=()=>{clearTimeout(rt);rt=setTimeout(()=>{if(cv.isConnected){rs();if(still)f()}},150)};addEventListener('resize',onR);
+if(FINE)cv.parentNode.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();mx=e.clientX-r.left;my=e.clientY-r.top});
+function f(){x.clearRect(0,0,w,h);const ps=[new Path2D(),new Path2D(),new Path2D(),new Path2D()],gp=new Path2D(),gi=Math.max(2,Math.round(N/6));for(let i=0;i<N;i++){const y0=h*.08+i/N*h*.92,g=i%gi===gi-1,pa=g?gp:ps[Math.min(3,(i/N*4)|0)];for(let px=0;px<=w+ST;px+=ST){let y=y0+Math.sin(px*.004+t*.6+i*.17)*26+Math.sin(px*.011-t*.4+i*.08)*12+Math.sin(i*.4+t*.3)*8;const dx=px-mx,dy=y0-my;if(dx*dx+dy*dy<90000)y-=60*Math.exp(-(dx*dx+dy*dy)/57800);px?pa.lineTo(px,y):pa.moveTo(px,y)}}
+x.lineWidth=1;ps.forEach((pa,b)=>{x.strokeStyle='rgba(255,255,255,'+(.06+b*.045)+')';x.stroke(pa)});x.lineWidth=1.6;x.strokeStyle='rgba(57,181,38,.85)';x.stroke(gp)}
+if(still){f();return}
+const io=new IntersectionObserver(e=>{vis=e[0].isIntersecting});io.observe(cv);
+function loop(ts){if(!cv.isConnected){io.disconnect();removeEventListener('resize',onR);return}requestAnimationFrame(loop);if(!vis||document.hidden||ts-last<33)return;last=ts;t+=.024;const a=performance.now();f();ema=ema*.85+(performance.now()-a)*.15;if(ema>9&&N>10){N-=4;ema=0}}
+requestAnimationFrame(loop)}
+// ---------- page init
+function heroIn(){const b=$('#hb');if(!b)return;const s=b._s||$$('.si',b);const tl=gsap.timeline({delay:D});tl.fromTo(s,{yPercent:115},{yPercent:0,duration:1.2,stagger:.07,ease:'power4.out'}).fromTo('.hero .lb',{opacity:0,y:16},{opacity:1,y:0,duration:.8},.3).fromTo('.hp',{opacity:0,y:24},{opacity:1,y:0,duration:.9,stagger:.12,ease:'power3.out'},.6).fromTo('.fl',{y:80,opacity:0,rotate:3},{y:0,opacity:1,rotate:0,duration:1.2,stagger:.14,ease:'power4.out'},.2)}
+function initHome(){const cv=$('#cl');if(!cv)return;cloth(cv,!A);const b=$('#hb');if(!A)return;b._s=split(b,true);gsap.set(b._s,{yPercent:115});gsap.set(['.hero .lb','.hp','.fl'],{opacity:0});if(!window._intro)heroIn();
+$$('.fl').forEach((f,i)=>{gsap.to(f,{yPercent:-30*(i+1)*.6,ease:'none',scrollTrigger:{trigger:'.hero',start:'top top',end:'bottom top',scrub:true}});if(FINE){const mx=gsap.quickTo(f,'x',{duration:1.2,ease:'power3'});$('.hero').addEventListener('pointermove',e=>mx((e.clientX/innerWidth-.5)*-30*(i+1)))}});
+gsap.to(b,{yPercent:-20,opacity:.0,ease:'none',scrollTrigger:{trigger:'.hero',start:'60% top',end:'bottom top',scrub:true}});
+const tk=$('#tk'),tw=gsap.to(tk,{xPercent:-50,repeat:-1,duration:28,ease:'none'});ScrollTrigger.create({start:0,end:'max',onUpdate:s=>{const v=Math.abs(s.getVelocity());if(v>80){tw.timeScale(1+Math.min(4,v/350));gsap.to(tw,{timeScale:1,duration:.6,overwrite:true})}}});
+const hz=$('#hz');if(hz){const mm=gsap.matchMedia();mm.add('(min-width: 900px)',()=>{const tr=$('.trk',hz),dist=()=>Math.max(0,tr.scrollWidth-innerWidth+96);if(dist()<8)return;gsap.timeline({scrollTrigger:{trigger:hz,pin:true,scrub:.7,start:'top top',end:()=>'+='+dist(),invalidateOnRefresh:true,anticipatePin:1}}).to(tr,{x:()=>-dist(),ease:'none'},0).to('#hzp',{scaleX:1,ease:'none'},0)});}}

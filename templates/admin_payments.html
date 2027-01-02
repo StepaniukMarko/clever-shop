@@ -1,0 +1,65 @@
+{% extends "admin_base.html" %}
+{% block title %}Платіжні конфлікти{% endblock %}
+{% block content %}<div class="card">
+    <h1>Платежі, які потребують рішення</h1>
+    <p class="muted" style="margin:.2rem 0 0">Конфлікт означає, що LiqPay підтвердив оплату, а товару для замовлення вже немає. Жодна дія тут не позначає платіж успішним «за словом»: спершу стан перевіряється безпосередньо в LiqPay. Усі спроби записуються в журнал.</p>
+  </div>
+  <div id="cfg"></div>
+  <div id="list" aria-live="polite">Завантаження…</div>
+  <div class="card"><h2>Журнал дій адміністратора</h2><div class="scroll"><table><thead><tr><th>Час (UTC)</th><th>Дія</th><th>Замовлення</th><th>Результат</th><th>Сесія / IP</th></tr></thead><tbody id="audit"></tbody></table></div></div>{% endblock %}
+{% block scripts %}<dialog id="dlg" aria-labelledby="dlgTitle"><form method="dialog"><h2 id="dlgTitle"></h2><p id="dlgText"></p>
+  <div class="actions"><button class="o" value="no" id="dlgNo">Скасувати</button><button class="p" value="yes" id="dlgYes">Так, виконати</button></div></form></dialog>
+
+<script>
+const CSRF=document.querySelector('meta[name=csrf-token]').content;
+const $=s=>document.querySelector(s);
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(m,err){const t=$('#toast');t.textContent=m;t.className='on'+(err?' err':'');clearTimeout(toast.t);toast.t=setTimeout(()=>t.className='',5000)}
+const fmt=d=>d?new Date(d+'Z').toISOString().replace('T',' ').slice(0,19):'';
+const busy=new Set();
+async function api(url,opt){const r=await fetch(url,opt);let j={};try{j=await r.json()}catch(e){}return{ok:r.ok,status:r.status,j}}
+function ask(title,text){return new Promise(res=>{const d=$('#dlg');$('#dlgTitle').textContent=title;$('#dlgText').textContent=text;d.onclose=()=>res(d.returnValue==='yes');d.returnValue='no';d.showModal()})}
+async function load(){
+  const r=await api('/admin/payments/api/conflicts');
+  if(r.status===401){location.href='/admin/login';return}
+  const cfg=$('#cfg');cfg.innerHTML=r.j.liqpay_configured?'':'<div class="note err">Ключі LiqPay не налаштовано: перевірка й дії недоступні.</div>';
+  const box=$('#list');
+  if(!r.j.conflicts.length){box.innerHTML='<div class="card">Конфліктів немає.</div>'}
+  else box.innerHTML=r.j.conflicts.map(card).join('');
+  const a=await api('/admin/payments/api/audit');
+  $('#audit').innerHTML=(a.j.entries||[]).map(e=>`<tr><td>${esc(fmt(e.at))}</td><td>${esc(e.action)}</td><td>${e.order_id==null?'':'#'+esc(e.order_id)}</td><td>${esc(e.result)}${e.detail?' <span class="muted">'+esc(e.detail)+'</span>':''}</td><td>${esc(e.session||'')} · ${esc(e.ip||'')}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Записів ще немає</td></tr>';
+}
+function card(o){
+  const av=o.available.map(l=>`<tr><td>${esc(l.name)}${l.size?' · '+esc(l.size):''}</td><td>${esc(l.need)}</td><td>${l.have==null?'—':esc(l.have)}</td><td><span class="tag ${l.ok?'ok':'bad'}">${l.ok?'є':'немає'}</span>${l.why?' <span class="muted">'+esc(l.why)+'</span>':''}</td></tr>`).join('');
+  const ev=o.events.map(e=>`<tr><td>${esc(fmt(e.at))}</td><td>${esc(e.status)}</td><td>${esc(e.outcome)}</td><td>${esc(e.source)}</td></tr>`).join('');
+  return `<section class="card" data-order="${o.order_id}" aria-label="Замовлення ${o.order_id}">
+   <h2>Замовлення #${o.order_id} <span class="tag bad">${esc(o.payment_status)}</span> <span class="tag">${esc(o.status)}</span></h2>
+   <dl class="kv"><dt>Сума</dt><dd>${esc(o.total)} грн</dd><dt>Створено</dt><dd>${esc(fmt(o.created_at))}</dd>
+   <dt>Покупець</dt><dd>${esc(o.customer.name)}, ${esc(o.customer.phone)}</dd><dt>Причина</dt><dd>${esc(o.reason||'—')}</dd>
+   <dt>ID платежу LiqPay</dt><dd>${esc(o.liqpay_payment_id||'—')}</dd><dt>Резерв товару</dt><dd>${esc(o.stock_state||'—')}</dd></dl>
+   <h3>Чи є товар зараз</h3><div class="scroll"><table><thead><tr><th>Позиція</th><th>Потрібно</th><th>На складі</th><th></th></tr></thead><tbody>${av}</tbody></table></div>
+   <h3>Події платежу</h3><div class="scroll"><table><thead><tr><th>Час (UTC)</th><th>Статус</th><th>Результат</th><th>Джерело</th></tr></thead><tbody>${ev||'<tr><td colspan="4" class="muted">—</td></tr>'}</tbody></table></div>
+   <div class="actions">
+     <button class="p" data-act="restore" ${o.can_restore?'':'disabled'}>Перевірити в LiqPay і відновити замовлення</button>
+     <button class="o" data-act="refund">Перевірити в LiqPay повернення коштів</button>
+     <button class="o" data-act="recheck">Оновити наявність</button></div>
+   ${o.can_restore?'':'<div class="why">Відновлення недоступне: '+esc(o.restore_blocked_reason||'')+'. Можна повернути кошти в кабінеті LiqPay, а потім натиснути «Перевірити повернення».</div>'}
+   <div class="why">Закрити конфлікт без перевірки LiqPay неможливо: за чинною логікою це призвело б до замовлення без підтвердженої оплати або до втрати коштів клієнта.</div>
+  </section>`}
+document.addEventListener('click',async ev=>{
+  const b=ev.target.closest('button[data-act]');if(!b)return;
+  const id=+b.closest('[data-order]').dataset.order,act=b.dataset.act;
+  if(act==='recheck'){await load();toast('Наявність оновлено');return}
+  const key=id+':'+act;if(busy.has(key))return;
+  const text=act==='restore'?'Система запитає LiqPay: якщо платіж підтверджено і товар є, замовлення #'+id+' буде відновлено й позначено оплаченим. Дію буде записано в журнал.'
+                            :'Система запитає LiqPay: якщо платіж там повернено (reversed), конфлікт замовлення #'+id+' буде закрито як «повернено». Дію буде записано в журнал.';
+  if(!await ask(act==='restore'?'Відновити замовлення?':'Підтвердити повернення?',text))return;
+  busy.add(key);const all=document.querySelectorAll('[data-order="'+id+'"] button');all.forEach(x=>x.disabled=true);
+  try{
+    const r=await api('/admin/payments/api/'+id+'/'+act,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify({confirm:id})});
+    toast(r.ok?r.j.message:(r.j.error||'Помилка'),!r.ok);
+  }finally{busy.delete(key);await load()}
+});
+load();
+</script>
+{% endblock %}

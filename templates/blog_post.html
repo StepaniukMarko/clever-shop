@@ -1,40 +1,6 @@
 {% extends "base.html" %}
-
-{% block title %}{{ post.title }} - Блог Clever{% endblock %}
+{% import '_v3.html' as v3 with context %}
+{% block title %}{{ post.title }} — CLEVER Smart Wear{% endblock %}
 {% block meta_description %}{{ post.excerpt or post.title }}{% endblock %}
-
-{% block content %}
-<article class="blog-post-container">
-    <div class="blog-post-header">
-        <nav class="breadcrumb">
-            <a href="/">Головна</a>
-            <span>›</span>
-            <a href="/blog">Блог</a>
-            <span>›</span>
-            <span>{{ post.title[:50] }}{% if post.title|length > 50 %}...{% endif %}</span>
-        </nav>
-        
-        <h1>{{ post.title }}</h1>
-        
-        <div class="blog-post-meta">
-            <span>👤 {{ post.author }}</span>
-            <span>📅 {{ post.created_at.strftime('%d %B %Y') }}</span>
-            <span>👁️ {{ post.views }} переглядів</span>
-        </div>
-        
-        {% if post.image_url %}
-        <div class="blog-post-image">
-            <img src="{{ post.image_url }}" alt="{{ post.title }}">
-        </div>
-        {% endif %}
-    </div>
-    
-    <div class="blog-post-content">
-        {{ post.content | safe }}
-    </div>
-    
-    <div class="blog-post-footer">
-        <a href="/blog" class="btn btn-secondary">← Повернутися до блогу</a>
-    </div>
-</article>
-{% endblock %}
+{% block content %}{{ v3.head('Блог', post.title) }}
+<div class="w2"><article class="doc"><p class="lb">{{ post.created_at.strftime('%d.%m.%Y') }}{% if post.author %} · {{ post.author }}{% endif %}</p>{% if post.image_url %}<img src="{{ post.image_url }}" alt="">{% endif %}{{ post.content|safe }}<p class="aft"><a class="btn o" href="/blog">До блогу</a></p></article></div>{% endblock %}

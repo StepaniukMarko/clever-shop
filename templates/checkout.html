@@ -1,573 +1,141 @@
 {% extends "base.html" %}
-
-{% block title %}Оформлення замовлення - Clever{% endblock %}
-
-{% block head %}
-<meta name="robots" content="noindex, nofollow">
-{% endblock %}
-
+{% import '_v3.html' as v3 with context %}
+{% block title %}Оформлення замовлення — CLEVER Smart Wear{% endblock %}
+{% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
 {% block content %}
-<div class="checkout-container">
-    <div class="checkout-header">
-        <h1>🛒 Оформлення замовлення</h1>
-        <div class="checkout-steps">
-            <div class="checkout-step active" id="step-1">
-                <span class="step-num">1</span>
-                <span>Контакти</span>
-            </div>
-            <div class="checkout-step" id="step-2">
-                <span class="step-num">2</span>
-                <span>Доставка</span>
-            </div>
-            <div class="checkout-step" id="step-3">
-                <span class="step-num">3</span>
-                <span>Оплата</span>
-            </div>
-        </div>
-    </div>
-    
-    <div class="checkout-grid">
-        <div class="checkout-form">
-            <form onsubmit="submitOrder(event)" id="checkout-form" novalidate>
-                <div class="form-section">
-                    <h3>Контактні дані</h3>
-                    <div class="form-group" id="fg-name">
-                        <label>Ім'я та прізвище *</label>
-                        <input type="text" name="name" required placeholder="Іван Петренко"
-                               oninput="validateName(this)" onblur="validateName(this, true)">
-                        <span class="field-error" id="err-name"></span>
-                    </div>
-                    <div class="form-group" id="fg-phone">
-                        <label>Телефон *</label>
-                        <input type="tel" id="phone-input" name="phone" required placeholder="+380 XX XXX XX XX">
-                        <span class="field-error" id="err-phone"></span>
-                    </div>
-                </div>
-                
-                <div class="form-section">
-                    <h3>Доставка</h3>
-                    <div class="form-group" id="fg-city">
-                        <label>Місто *</label>
-                        <input type="text" id="city-input" name="city" required placeholder="Почніть вводити назву міста..." autocomplete="off">
-                        <input type="hidden" id="city-ref" name="city_ref">
-                        <div id="city-suggestions" class="autocomplete-suggestions"></div>
-                        <span class="field-error" id="err-city"></span>
-                    </div>
-                    <div class="form-group" id="fg-warehouse">
-                        <label>Відділення Нової Пошти *</label>
-                        <input type="text" id="warehouse-input" name="warehouse" required placeholder="Оберіть спочатку місто" autocomplete="off" disabled>
-                        <input type="hidden" id="warehouse-ref" name="warehouse_ref">
-                        <div id="warehouse-suggestions" class="autocomplete-suggestions"></div>
-                        <span class="field-error" id="err-warehouse"></span>
-                    </div>
-                </div>
-
-                <div class="form-section">
-                    <h3>Додатково</h3>
-                    <div class="form-group" id="fg-email">
-                        <label>Email <span style="color:var(--gray-400);font-weight:normal;">(необов'язково, для підтвердження)</span></label>
-                        <input type="email" name="email" placeholder="email@example.com"
-                               oninput="validateEmail(this)" onblur="validateEmail(this, true)">
-                        <span class="field-error" id="err-email"></span>
-                    </div>
-                </div>
-                
-                <div class="form-section">
-                    <h3>Спосіб оплати</h3>
-                    <div class="payment-methods">
-                        <label class="payment-option selected">
-                            <input type="radio" name="payment" value="online" checked>
-                            <div class="payment-option-content">
-                                <div class="payment-option-icon">💳</div>
-                                <div>
-                                    <div class="payment-option-title">Онлайн оплата картою</div>
-                                    <div class="payment-option-desc">Visa, Mastercard через LiqPay</div>
-                                </div>
-                            </div>
-                        </label>
-                        <label class="payment-option">
-                            <input type="radio" name="payment" value="cod">
-                            <div class="payment-option-content">
-                                <div class="payment-option-icon">📦</div>
-                                <div>
-                                    <div class="payment-option-title">Накладений платіж</div>
-                                    <div class="payment-option-desc">Оплата при отриманні на пошті</div>
-                                </div>
-                            </div>
-                        </label>
-                    </div>
-                </div>
-                
-                <button type="submit" class="btn btn-primary btn-xl" id="submit-btn" style="width:100%;margin-top:1rem;">
-                    🔒 Оформити замовлення
-                </button>
-                
-                <div style="display:flex;justify-content:center;gap:1.5rem;margin-top:1.25rem;flex-wrap:wrap;">
-                    <span style="font-size:0.8rem;color:var(--gray-500);display:flex;align-items:center;gap:0.3rem;">🔒 Безпечна оплата</span>
-                    <span style="font-size:0.8rem;color:var(--gray-500);display:flex;align-items:center;gap:0.3rem;">🚚 Доставка 1-2 дні</span>
-                    <span style="font-size:0.8rem;color:var(--gray-500);display:flex;align-items:center;gap:0.3rem;">↩️ Повернення 14 днів</span>
-                </div>
-                
-                <p style="text-align:center;font-size:0.85rem;color:var(--gray-500);margin-top:1rem;">
-                    Натискаючи кнопку, ви погоджуєтесь з <a href="/oferta" style="color:var(--primary);">умовами оферти</a>
-                </p>
-            </form>
-        </div>
-        
-        <div class="checkout-summary">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem;">
-                <h3 style="margin:0;">Ваше замовлення</h3>
-                <button type="button" onclick="openCart()" style="background:none;border:none;color:var(--primary);font-size:0.85rem;font-weight:600;cursor:pointer;">Редагувати</button>
-            </div>
-            <div id="checkout-items"></div>
-            
-            <div class="promo-section">
-                <h4>🎁 Промокод</h4>
-                <div class="promo-input-group">
-                    <input type="text" id="promo-input" placeholder="Введіть промокод" maxlength="20">
-                    <button type="button" onclick="applyPromo()" class="btn btn-secondary">Застосувати</button>
-                </div>
-                <div id="promo-message" class="promo-message"></div>
-                <div id="promo-discount" class="promo-discount" style="display:none;">
-                    <span>Знижка:</span>
-                    <span class="discount-amount">-<span id="discount-value">0</span> грн</span>
-                </div>
-            </div>
-            
-            <div class="summary-total">
-                <span>Всього до оплати:</span>
-                <span class="total-price"><span id="checkout-total">0</span> грн</span>
-            </div>
-            
-            <div style="margin-top:1.5rem;padding-top:1.5rem;border-top:1px solid var(--gray-200);">
-                <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.75rem;font-size:0.9rem;color:var(--gray-600);">
-                    <span>🔒</span> Безпечна покупка
-                </div>
-                <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:0.75rem;font-size:0.9rem;color:var(--gray-600);">
-                    <span>✅</span> Оригінальні товари
-                </div>
-                <div style="display:flex;align-items:center;gap:0.75rem;font-size:0.9rem;color:var(--gray-600);">
-                    <span>↩️</span> Повернення 14 днів
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
+<div class="pt"><span class="lb g">Кошик → Оформлення</span><h1 data-split>Оформлення замовлення</h1></div>
+<div class="co"><form id="checkout-form" novalidate>
+<section><h2><span>01</span>Контакти</h2><div class="fd" id="fg-name"><label for="co-name">Ім’я та прізвище</label><input id="co-name" name="name" autocomplete="name" maxlength="200" required aria-describedby="err-name"><span class="er" id="err-name"></span></div>
+<div class="fd" id="fg-phone"><label for="phone-input">Телефон</label><input type="tel" id="phone-input" name="phone" autocomplete="tel" required placeholder="+380 XX XXX XX XX" aria-describedby="err-phone"><span class="er" id="err-phone"></span></div>
+<div class="fd" id="fg-email"><label for="co-email">Email <i>необов’язково</i></label><input type="email" id="co-email" name="email" autocomplete="email" maxlength="200" aria-describedby="err-email"><span class="er" id="err-email"></span></div></section>
+<section><h2><span>02</span>Доставка Новою Поштою</h2><div class="fd ac" id="fg-city"><label for="city-input">Місто</label><input id="city-input" name="city" autocomplete="off" required maxlength="120" placeholder="Почніть вводити назву" aria-describedby="err-city"><input type="hidden" id="city-ref"><div id="city-suggestions" class="sg" role="listbox" aria-label="Міста"></div><span class="er" id="err-city"></span></div>
+<div class="fd ac" id="fg-warehouse"><label for="warehouse-input">Відділення або поштомат</label><input id="warehouse-input" name="warehouse" autocomplete="off" required maxlength="200" placeholder="Спочатку оберіть місто" disabled aria-describedby="err-warehouse"><input type="hidden" id="warehouse-ref"><div id="warehouse-suggestions" class="sg" role="listbox" aria-label="Відділення"></div><span class="er" id="err-warehouse"></span></div>
+<p class="nt2" id="np-manual" hidden>Довідник Нової Пошти зараз не відповідає. Впишіть місто та номер відділення вручну — менеджер перевірить їх.</p></section>
+<section><h2><span>03</span>Оплата</h2><div class="pm"><label class="{{ 'dis' if not online_enabled }}"><input type="radio" name="payment" value="online" {{ 'checked' if online_enabled else 'disabled' }}><span><b>Онлайн карткою</b>{{ 'Visa, Mastercard через LiqPay' if online_enabled else 'Тимчасово недоступна' }}</span></label><label><input type="radio" name="payment" value="cod" {{ 'checked' if not online_enabled }}><span><b>Накладений платіж</b>Оплата при отриманні на пошті</span></label></div></section>
+<p class="er big" id="co-error" role="alert"></p><button class="btn f mag" id="submit-btn">Оформити замовлення</button><p class="ag">Натискаючи кнопку, ви погоджуєтесь з <a class="lk" href="/oferta">умовами оферти</a> та <a class="lk" href="/privacy">політикою конфіденційності</a>.</p></form>
+<aside class="sm" aria-label="Ваше замовлення"><div class="drh"><h2 class="d">Ваше замовлення</h2><button type="button" class="lk" id="co-edit">Редагувати</button></div><div id="checkout-items"></div>
+<form id="promo-form" class="prm"><label for="promo-input">Промокод</label><div><input id="promo-input" maxlength="50" autocomplete="off" autocapitalize="characters"><button class="btn o" id="promo-btn">Застосувати</button></div><p id="promo-message" role="status" aria-live="polite"></p></form>
+<dl class="ttl"><dt>Товари</dt><dd id="co-sub">0 грн</dd><dt class="dsc" hidden>Знижка</dt><dd class="dsc" id="co-disc" hidden></dd><dt>Доставка</dt><dd id="co-del">за тарифами НП</dd><dt class="all">До оплати</dt><dd class="all" id="checkout-total">0 грн</dd></dl></aside></div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='ua-phone.js') }}?v=1"></script>
 <script>
-var appliedPromo = null;
-var originalTotal = 0;
-var discountAmount = 0;
-var selectedCityRef = null;
-var citySearchTimeout = null;
-var warehouseSearchTimeout = null;
+(function () {
+  'use strict';
+  const promo = { code: null, discount: 0 };
+  let total = 0, cityRef = null, manual = false;
+  const el = id => document.getElementById(id);
 
-document.addEventListener('DOMContentLoaded', function() {
-    loadCheckoutCart();
-    initNovaPoshtaAutocomplete();
-    initPhoneMask();
-    initPaymentToggle();
-});
+  // ---------- summary: server prices only (POST /api/cart/validate); the server recalculates everything again on submit
+  function summary() {
+    const ok = Cart.server && Cart.server.ok;
+    total = 0;
+    el('checkout-items').innerHTML = Cart.items.length ? Cart.items.map(i => { const s = Cart.price(i) * i.quantity; total += s;
+      return `<div class="it">${ph(i)}<div><div class="lb">${esc(i.brand || '')}</div><div class="nm">${esc(i.name)}</div><div class="mt">${[i.color, i.size].filter(Boolean).map(esc).join(' · ')}${i.color || i.size ? ' · ' : ''}${i.quantity} шт</div></div><b>${fmt(s)}</b></div>`; }).join('')
+      : '<p class="emp">Кошик порожній. <a class="lk" href="/catalog">До каталогу</a></p>';
+    if (Cart.server && !ok) el('checkout-items').insertAdjacentHTML('beforeend', `<p class="er on" role="alert">${esc(Cart.server.error || 'Перевірте кошик')}</p>`);
+    const d = Math.min(promo.discount, total), pay = Math.max(0, total - d);
+    el('co-sub').textContent = fmt(total);
+    document.querySelectorAll('.dsc').forEach(x => { x.hidden = !d; });
+    el('co-disc').textContent = '−' + fmt(d);
+    el('co-del').textContent = pay >= 5000 ? 'безкоштовно' : 'за тарифами НП';
+    el('checkout-total').textContent = fmt(pay);
+    el('submit-btn').disabled = !Cart.items.length || !!(Cart.server && !ok);
+  }
+  document.addEventListener('cart:change', () => { summary(); Cart.validate().then(async () => { if (promo.code) await checkPromo(promo.code, true); summary(); }); });
+  summary(); Cart.validate().then(summary);
+  el('co-edit').onclick = () => drawer(1);
 
-// ===== INLINE VALIDATION =====
-function setFieldState(groupId, state, message) {
-    var group = document.getElementById(groupId);
-    if (!group) return;
-    group.classList.remove('field-valid', 'field-error');
-    if (state === 'valid') group.classList.add('field-valid');
-    else if (state === 'error') group.classList.add('field-error');
-    var errEl = group.querySelector('.field-error');
-    if (errEl) errEl.textContent = message || '';
-}
+  // ---------- field checks
+  function mark(name, message) { const g = el('fg-' + name), i = g.querySelector('input'); g.classList.toggle('bad', !!message); i.setAttribute('aria-invalid', String(!!message)); el('err-' + name).textContent = message || ''; return !message; }
+  const check = {
+    name: () => mark('name', el('co-name').value.trim().length < 3 ? 'Вкажіть ім’я та прізвище' : ''),
+    phone: () => mark('phone', el('phone-input').value.replace(/\D/g, '').length !== 12 ? 'Вкажіть повний номер телефону' : ''),
+    email: () => { const v = el('co-email').value.trim(); return mark('email', v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? 'Перевірте формат email' : ''); },
+    city: () => mark('city', !el('city-input').value.trim() || (!manual && !el('city-ref').value) ? (manual ? 'Вкажіть місто' : 'Оберіть місто зі списку') : ''),
+    warehouse: () => mark('warehouse', !el('warehouse-input').value.trim() || (!manual && !el('warehouse-ref').value) ? (manual ? 'Вкажіть відділення' : 'Оберіть відділення зі списку') : '')
+  };
+  [['co-name', 'name'], ['co-email', 'email'], ['phone-input', 'phone']].forEach(([id, k]) => el(id).addEventListener('blur', check[k]));
 
-function validateName(input, blur) {
-    var val = input.value.trim();
-    if (!val) {
-        if (blur) setFieldState('fg-name', 'error', "Вкажіть ім'я та прізвище");
-        else setFieldState('fg-name', '', '');
-        return false;
-    }
-    if (val.length < 3) {
-        setFieldState('fg-name', 'error', 'Мінімум 3 символи');
-        return false;
-    }
-    setFieldState('fg-name', 'valid', '');
-    return true;
-}
+  function initPhoneMask() {
+    const p = el('phone-input');
+    p.addEventListener('focus', () => { if (!p.value) p.value = '+380 '; });
+    p.addEventListener('input', () => { p.value = UAPhone.format(p.value); if (el('fg-phone').classList.contains('bad')) check.phone(); });   // static/ua-phone.js (unit-tested)
+  }
+  initPhoneMask();
 
-function validatePhone(input, blur) {
-    var raw = input.value.replace(/\D/g, '');
-    if (!raw || raw.length === 0) {
-        if (blur) setFieldState('fg-phone', 'error', 'Вкажіть номер телефону');
-        else setFieldState('fg-phone', '', '');
-        return false;
-    }
-    if (raw.length < 12) {
-        if (blur) setFieldState('fg-phone', 'error', 'Неповний номер телефону');
-        else setFieldState('fg-phone', '', '');
-        return false;
-    }
-    setFieldState('fg-phone', 'valid', '');
-    return true;
-}
+  // ---------- Nova Poshta directory. If it does not answer, the customer types the address: an outage there must not stop orders.
+  function np(method, props) {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 8000);
+    return fetch('https://api.novaposhta.ua/v2.0/json/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: c.signal,
+      body: JSON.stringify({ apiKey: '', modelName: 'Address', calledMethod: method, methodProperties: props }) })
+      .then(r => { if (!r.ok) throw new Error('np'); return r.json(); }).then(d => { if (!d.success) throw new Error('np'); return d.data || []; }).finally(() => clearTimeout(t));
+  }
+  function goManual() { manual = true; el('np-manual').hidden = false; const w = el('warehouse-input'); w.disabled = false; w.placeholder = 'Наприклад: відділення №5'; suggest('city', []); suggest('warehouse', []); }
+  function suggest(kind, rows, empty) {
+    const box = el(kind + '-suggestions'); box.textContent = '';
+    rows.forEach(r => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'option'); b.textContent = r.title;
+      if (r.sub) { const s = document.createElement('small'); s.textContent = r.sub; b.appendChild(s); }
+      b.onclick = () => { box.textContent = ''; r.pick(); }; box.appendChild(b); });
+    if (!rows.length && empty) { const p = document.createElement('p'); p.textContent = empty; box.appendChild(p); }
+  }
+  let tc, tw;
+  el('city-input').addEventListener('input', e => { clearTimeout(tc); el('city-ref').value = ''; cityRef = null; const q = e.target.value.trim(); if (manual) return; el('warehouse-input').value = ''; el('warehouse-ref').value = ''; el('warehouse-input').disabled = true;
+    if (q.length < 2) return suggest('city', []);
+    tc = setTimeout(() => np('searchSettlements', { CityName: q, Limit: 10 }).then(d => suggest('city', ((d[0] && d[0].Addresses) || []).map(c => ({ title: c.Present || c.MainDescription, pick: () => pickCity(c.DeliveryCity, c.Present || c.MainDescription) })), 'Міста не знайдено')).catch(goManual), 350); });
+  function pickCity(ref, name) { cityRef = ref; el('city-input').value = name; el('city-ref').value = ref; check.city(); const w = el('warehouse-input'); w.disabled = false; w.placeholder = 'Номер або адреса'; w.value = ''; el('warehouse-ref').value = ''; branches(''); w.focus(); }
+  function branches(q) { const p = { CityRef: cityRef, Limit: 50 }; if (q) p.FindByString = q; np('getWarehouses', p).then(d => suggest('warehouse', d.map(w => ({ title: w.Description || '', pick: () => { el('warehouse-input').value = w.Description || ''; el('warehouse-ref').value = w.Ref; check.warehouse(); } })), 'Відділення не знайдено')).catch(goManual); }
+  el('warehouse-input').addEventListener('input', e => { clearTimeout(tw); el('warehouse-ref').value = ''; if (manual || !cityRef) return; tw = setTimeout(() => branches(e.target.value.trim()), 350); });
+  document.addEventListener('click', e => { if (!e.target.closest('.ac')) { suggest('city', []); suggest('warehouse', []); } });
 
-function validateEmail(input, blur) {
-    var val = input.value.trim();
-    if (!val) { setFieldState('fg-email', '', ''); return true; }
-    var re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!re.test(val)) {
-        if (blur) setFieldState('fg-email', 'error', 'Невірний формат email');
-        return false;
-    }
-    setFieldState('fg-email', 'valid', '');
-    return true;
-}
+  // ---------- promo code (preview only: the discount is recalculated by the server when the order is created)
+  function checkPromo(code, quiet) {
+    return fetch('/api/promo/validate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code, amount: total }) })
+      .then(r => r.json().then(j => ({ ok: r.ok, j }))).then(({ ok, j }) => {
+        promo.code = ok ? code : null; promo.discount = ok ? j.discount : 0;
+        const m = el('promo-message'); m.className = ok ? 'ok' : 'er on'; m.textContent = ok ? `Промокод ${code} застосовано` : (j.message || j.error || 'Промокод недійсний'); if (ok && quiet) return;
+        el('promo-btn').textContent = ok ? 'Прибрати' : 'Застосувати'; el('promo-input').readOnly = ok;
+      }).catch(() => { el('promo-message').textContent = 'Не вдалося перевірити промокод. Спробуйте ще раз.'; });
+  }
+  el('promo-form').onsubmit = e => { e.preventDefault(); if (promo.code) { promo.code = null; promo.discount = 0; el('promo-input').value = ''; el('promo-input').readOnly = false; el('promo-btn').textContent = 'Застосувати'; el('promo-message').textContent = ''; return summary(); }
+    const c = el('promo-input').value.trim().toUpperCase(); if (c) checkPromo(c).then(summary); };
 
-// ===== PHONE MASK =====
-function initPhoneMask() {
-    var phoneInput = document.getElementById('phone-input');
-    if (!phoneInput) return;
-
-    phoneInput.addEventListener('focus', function(e) {
-        if (!e.target.value) e.target.value = '+380 ';
-    });
-
-    phoneInput.addEventListener('input', function(e) {
-        var value = e.target.value.replace(/\D/g, '');
-        if (!value.startsWith('380')) {
-            if (value.startsWith('80')) value = '3' + value;
-            else if (value.startsWith('0')) value = '38' + value;
-            else if (value.length > 0 && !value.startsWith('380')) value = '380' + value;
-        }
-        if (value.length > 12) value = value.substring(0, 12);
-        var fmt = '+';
-        if (value.length > 0) fmt += value.substring(0, 3);
-        if (value.length > 3) fmt += ' ' + value.substring(3, 5);
-        if (value.length > 5) fmt += ' ' + value.substring(5, 8);
-        if (value.length > 8) fmt += ' ' + value.substring(8, 10);
-        if (value.length > 10) fmt += ' ' + value.substring(10, 12);
-        e.target.value = fmt;
-        validatePhone(e.target);
-    });
-
-    phoneInput.addEventListener('blur', function(e) {
-        validatePhone(e.target, true);
-    });
-}
-
-// ===== PAYMENT TOGGLE =====
-function initPaymentToggle() {
-    document.querySelectorAll('.payment-option').forEach(function(opt) {
-        opt.addEventListener('click', function() {
-            document.querySelectorAll('.payment-option').forEach(function(o) { o.classList.remove('selected'); });
-            opt.classList.add('selected');
-            opt.querySelector('input[type=radio]').checked = true;
-        });
-    });
-}
-
-// ===== NOVA POSHTA (з debounce) =====
-function initNovaPoshtaAutocomplete() {
-    var cityInput = document.getElementById('city-input');
-    var warehouseInput = document.getElementById('warehouse-input');
-
-    cityInput.addEventListener('input', function() {
-        clearTimeout(citySearchTimeout);
-        var query = this.value.trim();
-        document.getElementById('city-ref').value = '';
-        if (query.length < 2) {
-            document.getElementById('city-suggestions').innerHTML = '';
-            return;
-        }
-        citySearchTimeout = setTimeout(function() { searchCities(query); }, 350);
-    });
-
-    warehouseInput.addEventListener('input', function() {
-        clearTimeout(warehouseSearchTimeout);
-        var query = this.value.trim();
-        if (!selectedCityRef) return;
-        warehouseSearchTimeout = setTimeout(function() {
-            searchWarehouses(selectedCityRef, query);
-        }, 350);
-    });
-
-    document.addEventListener('click', function(e) {
-        if (!e.target.closest('.form-group')) {
-            document.getElementById('city-suggestions').innerHTML = '';
-            document.getElementById('warehouse-suggestions').innerHTML = '';
-        }
-    });
-}
-
-function searchCities(query) {
-    fetch('https://api.novaposhta.ua/v2.0/json/', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-            apiKey: '',
-            modelName: 'Address',
-            calledMethod: 'searchSettlements',
-            methodProperties: { CityName: query, Limit: 10 }
-        })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-        if (data.success && data.data && data.data[0] && data.data[0].Addresses) {
-            showCitySuggestions(data.data[0].Addresses);
-        } else {
-            document.getElementById('city-suggestions').innerHTML = '<div class="suggestion-item">Міста не знайдено</div>';
-        }
-    })
-    .catch(function() {
-        document.getElementById('city-suggestions').innerHTML = '';
-    });
-}
-
-function showCitySuggestions(cities) {
-    var container = document.getElementById('city-suggestions');
-    var html = '';
-    cities.forEach(function(city) {
-        var cityName = city.Present || city.MainDescription;
-        var region = city.Region || '';
-        var area = city.Area || '';
-        var description = region && area ? region + ', ' + area : (region || area);
-        html += '<div class="suggestion-item" onclick="selectCity(\'' +
-            city.DeliveryCity + '\', \'' + cityName.replace(/'/g, "\\'") + '\')">' +
-            '<div class="suggestion-main">' + cityName + '</div>' +
-            (description ? '<div class="suggestion-sub">' + description + '</div>' : '') +
-            '</div>';
-    });
-    container.innerHTML = html;
-}
-
-function selectCity(cityRef, cityName) {
-    selectedCityRef = cityRef;
-    document.getElementById('city-input').value = cityName;
-    document.getElementById('city-ref').value = cityRef;
-    document.getElementById('city-suggestions').innerHTML = '';
-    setFieldState('fg-city', 'valid', '');
-
-    var warehouseInput = document.getElementById('warehouse-input');
-    warehouseInput.disabled = false;
-    warehouseInput.placeholder = 'Почніть вводити номер або адресу відділення...';
-    warehouseInput.value = '';
-    document.getElementById('warehouse-ref').value = '';
-    searchWarehouses(cityRef, '');
-
-    // Mark step 2 active
-    var s2 = document.getElementById('step-2');
-    if (s2) s2.classList.add('active');
-}
-
-function searchWarehouses(cityRef, query) {
-    var body = {
-        apiKey: '',
-        modelName: 'Address',
-        calledMethod: 'getWarehouses',
-        methodProperties: { CityRef: cityRef, Limit: 200 }
-    };
-    if (query) body.methodProperties.FindByString = query;
-
-    fetch('https://api.novaposhta.ua/v2.0/json/', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(body)
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-        if (data.success && data.data && data.data.length > 0) {
-            showWarehouseSuggestions(data.data);
-        } else {
-            document.getElementById('warehouse-suggestions').innerHTML = '<div class="suggestion-item">Відділення не знайдено</div>';
-        }
-    })
-    .catch(function() {
-        document.getElementById('warehouse-suggestions').innerHTML = '';
-    });
-}
-
-function showWarehouseSuggestions(warehouses) {
-    var container = document.getElementById('warehouse-suggestions');
-    var html = '';
-    warehouses.forEach(function(warehouse) {
-        var description = warehouse.Description || '';
-        var shortAddress = warehouse.ShortAddress || '';
-        html += '<div class="suggestion-item" onclick="selectWarehouse(\'' +
-            warehouse.Ref + '\', \'' + description.replace(/'/g, "\\'") + '\')">' +
-            '<div class="suggestion-main">' + description + '</div>' +
-            (shortAddress ? '<div class="suggestion-sub">' + shortAddress + '</div>' : '') +
-            '</div>';
-    });
-    container.innerHTML = html;
-}
-
-function selectWarehouse(warehouseRef, warehouseName) {
-    document.getElementById('warehouse-input').value = warehouseName;
-    document.getElementById('warehouse-ref').value = warehouseRef;
-    document.getElementById('warehouse-suggestions').innerHTML = '';
-    setFieldState('fg-warehouse', 'valid', '');
-    // Mark step 3 active
-    var s3 = document.getElementById('step-3');
-    if (s3) s3.classList.add('active');
-}
-
-// ===== CART =====
-function loadCheckoutCart() {
-    var cart = JSON.parse(storage.getItem('cart') || '[]');
-    var container = document.getElementById('checkout-items');
-    var totalEl = document.getElementById('checkout-total');
-
-    if (cart.length === 0) {
-        container.innerHTML = '<p style="text-align:center;color:var(--gray-500);padding:2rem;">Кошик порожній</p>';
-        totalEl.textContent = '0';
-        return;
-    }
-
-    var html = '';
-    var total = 0;
-    cart.forEach(function(item) {
-        var itemTotal = item.price * item.quantity;
-        total += itemTotal;
-        var imgHtml = item.image
-            ? '<img src="' + item.image + '" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:6px;background:var(--gray-100);flex-shrink:0;">'
-            : '<div style="width:48px;height:48px;background:var(--gray-100);border-radius:6px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:1rem;">📷</div>';
-        html += '<div style="display:flex;align-items:center;gap:0.75rem;padding:0.6rem 0;border-bottom:1px solid var(--gray-100);">' +
-            imgHtml +
-            '<div style="flex:1;min-width:0;">' +
-            '<div style="font-weight:600;font-size:0.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + item.name + '</div>' +
-            '<div style="font-size:0.75rem;color:var(--gray-500);margin-top:1px;">' + (item.size ? item.size + ' · ' : '') + item.quantity + ' шт</div>' +
-            '</div>' +
-            '<div style="font-weight:700;font-size:0.9rem;flex-shrink:0;">' + itemTotal.toLocaleString('uk-UA') + ' ₴</div>' +
-            '</div>';
-    });
-
-    container.innerHTML = html;
-    originalTotal = total;
-    totalEl.textContent = total.toLocaleString('uk-UA');
-}
-
-// ===== PROMO =====
-function applyPromo() {
-    var promoInput = document.getElementById('promo-input');
-    var promoCode = promoInput.value.trim().toUpperCase();
-    var messageEl = document.getElementById('promo-message');
-
-    if (!promoCode) {
-        messageEl.textContent = 'Введіть промокод';
-        messageEl.className = 'promo-message error';
-        return;
-    }
-
-    messageEl.textContent = 'Перевірка...';
-    messageEl.className = 'promo-message';
-
-    fetch('/api/promo/validate', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({code: promoCode, amount: originalTotal})
-    })
-    .then(function(r) {
-        if (!r.ok) throw new Error('Invalid promo');
-        return r.json();
-    })
-    .then(function(data) {
-        appliedPromo = promoCode;
-        discountAmount = data.discount;
-        messageEl.textContent = '✓ Промокод застосовано!';
-        messageEl.className = 'promo-message success';
-        document.getElementById('discount-value').textContent = discountAmount.toLocaleString('uk-UA');
-        document.getElementById('promo-discount').style.display = 'flex';
-        document.getElementById('checkout-total').textContent = data.new_total.toLocaleString('uk-UA');
-        promoInput.disabled = true;
-    })
-    .catch(function() {
-        messageEl.textContent = '✗ Промокод недійсний або прострочений';
-        messageEl.className = 'promo-message error';
-        appliedPromo = null;
-        discountAmount = 0;
-    });
-}
-
-// ===== SUBMIT =====
-function submitOrder(e) {
+  // ---------- submit
+  const rid = requestId();
+  el('checkout-form').onsubmit = function (e) {
     e.preventDefault();
-    var form = e.target;
-
-    // Validate
-    var nameOk = validateName(form.querySelector('[name="name"]'), true);
-    var phoneOk = validatePhone(document.getElementById('phone-input'), true);
-    var emailOk = validateEmail(form.querySelector('[name="email"]'), true);
-
-    var cityVal = document.getElementById('city-input').value.trim();
-    var cityRef = document.getElementById('city-ref').value.trim();
-    var whVal = document.getElementById('warehouse-input').value.trim();
-    var whRef = document.getElementById('warehouse-ref').value.trim();
-
-    if (!cityVal || !cityRef) { setFieldState('fg-city', 'error', 'Оберіть місто зі списку'); nameOk = false; }
-    if (!whVal || !whRef) { setFieldState('fg-warehouse', 'error', 'Оберіть відділення зі списку'); nameOk = false; }
-
-    if (!nameOk || !phoneOk || !emailOk) {
-        var firstErr = document.querySelector('.form-group.field-error');
-        if (firstErr) firstErr.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        if (typeof showToast === 'function') showToast('Заповніть всі обов\'язкові поля', 'error');
-        return;
-    }
-
-    var cart = JSON.parse(storage.getItem('cart') || '[]');
-    if (cart.length === 0) {
-        if (typeof showToast === 'function') showToast('Кошик порожній', 'error');
-        else alert('Кошик порожній');
-        return;
-    }
-
-    var btn = document.getElementById('submit-btn');
-    btn.disabled = true;
-    btn.innerHTML = '⏳ Обробка замовлення...';
-
-    var total = originalTotal - discountAmount;
-    var data = {
-        name: form.querySelector('[name="name"]').value,
-        phone: form.querySelector('[name="phone"]').value,
-        email: form.querySelector('[name="email"]').value || '',
-        delivery: cityVal + ', ' + whVal,
-        items: cart,
-        total: total,
-        payment_method: form.querySelector('input[name="payment"]:checked').value,
-        promo_code: appliedPromo
+    const errorBox = el('co-error'); errorBox.textContent = '';
+    const good = ['name', 'phone', 'email', 'city', 'warehouse'].map(k => check[k]()).every(Boolean);
+    if (!good) { const f = document.querySelector('.fd.bad input'); f.scrollIntoView({ block: 'center', behavior: RM ? 'auto' : 'smooth' }); f.focus({ preventScroll: true }); return; }
+    if (!Cart.items.length) return;
+    const btn = el('submit-btn'); btn.disabled = true; btn.textContent = 'Оформлюємо…';
+    const data = {
+      request_id: rid,
+      name: el('co-name').value.trim(),
+      phone: el('phone-input').value,
+      email: el('co-email').value.trim(),
+      delivery: el('city-input').value.trim() + ', ' + el('warehouse-input').value.trim() + (manual ? ' (вписано вручну)' : ''),
+      // only identifiers and quantities: the server decides names, amounts and the total
+      items: Cart.items.map(i => ({ id: i.id, variant_id: i.variant_id || undefined, size: i.size || '', quantity: i.quantity })),
+      payment_method: document.querySelector('input[name=payment]:checked').value,
+      promo_code: promo.code
     };
-
-    fetch('/checkout', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(data)
-    })
-    .then(function(r) {
-        if (!r.ok) return r.json().then(function(err) { throw new Error(err.error); });
-        return r.json();
-    })
-    .then(function(res) {
-        if (res.success) {
-            if (res.payment_required) {
-                var liqpayForm = document.createElement('form');
-                liqpayForm.method = 'POST';
-                liqpayForm.action = 'https://www.liqpay.ua/api/3/checkout';
-                liqpayForm.innerHTML = '<input type="hidden" name="data" value="' + res.payment_data.data + '">' +
-                    '<input type="hidden" name="signature" value="' + res.payment_data.signature + '">';
-                document.body.appendChild(liqpayForm);
-                storage.removeItem('cart');
-                liqpayForm.submit();
-            } else {
-                storage.removeItem('cart');
-                window.location.href = '/thank-you/' + res.order_id;
-            }
-        }
-    })
-    .catch(function(err) {
-        if (typeof showToast === 'function') showToast('Помилка: ' + err.message, 'error');
-        else alert('Помилка: ' + err.message);
-        btn.disabled = false;
-        btn.innerHTML = '🔒 Оформити замовлення';
-    });
-}
+    fetch('/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok || !j.success) throw new Error(j.error || (r.status === 429 ? 'Забагато спроб. Зачекайте хвилину.' : 'Не вдалося оформити замовлення.')); return j; }))
+      .then(res => {
+        if (!res.payment_required) { Cart.clear(); location.href = res.redirect || '/'; return; }
+        const f = document.createElement('form'); f.method = 'POST'; f.action = 'https://www.liqpay.ua/api/3/checkout';
+        [['data', res.payment_data.data], ['signature', res.payment_data.signature]].forEach(([n, v]) => { const i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; f.appendChild(i); });
+        document.body.appendChild(f); Cart.clear(); f.submit();
+      })
+      .catch(err => {
+        btn.textContent = 'Оформити замовлення'; btn.disabled = false;
+        // No answer at all: the order may already exist and hold the last unit, so the cart is NOT re-checked here. Pressing the
+        // button again sends the same request_id and the server returns that order instead of creating a second one.
+        if (err instanceof TypeError) { errorBox.textContent = 'Немає зв’язку. Натисніть «Оформити замовлення» ще раз: друге замовлення не створиться.'; return; }
+        errorBox.textContent = err.message; Cart.validate().then(summary);
+      });
+  };
+})();
 </script>
 {% endblock %}

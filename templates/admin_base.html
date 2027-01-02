@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="{{ csrf_token() }}">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#292929">
+<title>{% block title %}Адмін-панель{% endblock %} — CLEVER</title>
+<link rel="icon" href="/static/v3/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/v3/admin.css?v={{ v3_rev }}">
+{% block head %}{% endblock %}
+<script src="/static/csrf.js?v={{ v3_rev }}"></script>
+</head>
+{% block page %}
+{% set cur = request.path %}
+<body>
+<div class="at"><a class="lg" href="/admin">CLEVER</a><button type="button" id="abm" aria-expanded="false" aria-controls="ab">Меню</button></div>
+<div class="vl" id="vl"></div>
+<aside class="ab" id="ab">
+  <a class="lg" href="/admin">CLEVER</a><small>Адмін-панель</small>
+  <nav aria-label="Розділи адмін-панелі">
+    <a href="/admin#dashboard" data-tab="dashboard">Огляд</a>
+    <a href="/admin#orders" data-tab="orders">Замовлення</a>
+    <a href="/admin/payments/"{% if cur == '/admin/payments/' %} class="on" aria-current="page"{% endif %}>Платіжні конфлікти</a>
+    <a href="/admin#customers" data-tab="customers">Клієнти</a>
+    <h6>Каталог</h6>
+    {% for k, t in (('products','Товари, залишки, фото'),('categories','Категорії'),('brands','Бренди'),('colors','Кольори'),('materials','Матеріали'),('sizes','Розмірні сітки')) %}<a href="/admin/catalog/#{{ k }}" data-cat="{{ k }}">{{ t }}</a>
+    {% endfor %}
+    <h6>Швидкі інструменти</h6>
+    <a href="/admin#products" data-tab="products">Список товарів</a>
+    <a href="/admin#add-product" data-tab="add-product">Додати за посиланням</a>
+    <a href="/admin#import-products" data-tab="import-products">Імпорт Excel / CSV</a>
+    <a href="/admin#photo-finder" data-tab="photo-finder">Пошук фото</a>
+    <a href="/admin#promo-codes" data-tab="promo-codes">Промокоди</a>
+    <h6>Доступ</h6>
+    <a href="/admin/users/"{% if cur == '/admin/users/' %} class="on" aria-current="page"{% endif %}>Адміністратори та журнал</a>
+    <a href="/admin/users/password"{% if cur == '/admin/users/password' %} class="on" aria-current="page"{% endif %}>Мій пароль</a>
+  </nav>
+  <div class="end"><nav><a href="/">На сайт</a></nav><form method="post" action="/admin/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit">Вийти{% if me %} ({{ me.username }}){% endif %}</button></form></div>
+</aside>
+<div class="am"><main{% block mainattr %}{% endblock %}>{% block content %}{% endblock %}</main></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+(function(){const a=document.getElementById('ab'),b=document.getElementById('abm'),v=document.getElementById('vl');
+function m(o){a.classList.toggle('on',o);v.classList.toggle('on',o);b.setAttribute('aria-expanded',o);if(o)a.querySelector('nav a').focus()}
+b.onclick=()=>m(!a.classList.contains('on'));v.onclick=()=>m(false);addEventListener('keydown',e=>{if(e.key==='Escape'&&a.classList.contains('on')){m(false);b.focus()}});
+function mark(){const p=location.pathname,h=location.hash.slice(1);a.querySelectorAll('[data-tab],[data-cat]').forEach(x=>{const on=x.dataset.tab?p==='/admin'&&x.dataset.tab===(h||'dashboard'):p==='/admin/catalog/'&&x.dataset.cat===(h||'products');x.classList.toggle('on',on);on?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current')})}
+a.addEventListener('click',e=>{if(e.target.closest('a'))m(false)});addEventListener('hashchange',mark);window.markNav=mark;mark()})();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+{% endblock %}
+</html>

@@ -18,6 +18,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+from sqlalchemy import func
 
 
 # ============================================================
@@ -417,8 +418,9 @@ def execute_import(
                     # UPDATE — merge sizes, update price/stock
                     if row['price'] > 0:
                         existing.price = row['price']
+                    managed = bool(getattr(existing, 'variants', None))   # variant-managed: never touch legacy stock/sizes/brand
                     # Merge sizes (add new size if not already present)
-                    new_size = row.get('sizes', '').strip()
+                    new_size = row.get('sizes', '').strip() if not managed else ''
                     if new_size and existing.sizes:
                         current_sizes = [s.strip() for s in existing.sizes.split(',') if s.strip()]
                         new_sizes_list = [s.strip() for s in new_size.split(',') if s.strip()]
@@ -429,9 +431,10 @@ def execute_import(
                     elif new_size and not existing.sizes:
                         existing.sizes = new_size
                     # Accumulate stock (add new stock to existing)
-                    if row['stock'] > 0:
-                        existing.stock = (existing.stock or 0) + row['stock']
-                    if row.get('brand'):
+                    if row['stock'] > 0 and not managed:
+                        # SQL expression, not read-modify-write: an order placed during the import is not overwritten
+                        existing.stock = func.coalesce(product_model.stock, 0) + row['stock']
+                    if row.get('brand') and not managed:
                         existing.brand = row['brand']
                     if row.get('material'):
                         existing.material = row['material']

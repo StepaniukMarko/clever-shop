@@ -1,33 +1,18 @@
-{% extends "base.html" %}
-
-{% block title %}Вхід в адмін-панель - Clever{% endblock %}
-
-{% block content %}
-<div class="auth-container">
-    <div class="auth-card">
-        <div class="auth-header">
-            <div class="auth-icon">🔐</div>
-            <h1>Адмін-панель</h1>
-            <p>Введіть дані для входу</p>
-        </div>
-        
-        {% if error %}
-        <div class="info-card" style="background:#FEE2E2;border-color:#FECACA;margin-bottom:1.5rem;">
-            <p style="margin:0;color:#DC2626;">{{ error }}</p>
-        </div>
-        {% endif %}
-        
-        <form method="POST" class="auth-form">
-            <div class="form-group">
-                <label>Пароль</label>
-                <input type="password" name="password" required placeholder="••••••••" autofocus>
-            </div>
-            <button type="submit" class="btn btn-primary btn-lg">Увійти</button>
-        </form>
-        
-        <div class="auth-footer">
-            <a href="/">← Повернутися на сайт</a>
-        </div>
-    </div>
-</div>
+{% extends "admin_base.html" %}
+{% block title %}Вхід в адмін-панель{% endblock %}
+{% block page %}
+<body class="lin"><main>
+<a class="lg" href="/">CLEVER</a><div class="ln"></div>
+<h1>Адмін-панель</h1>
+{% if error %}<div class="note err" role="alert">{{ error }}</div>{% endif %}
+<form method="POST">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="admin-username">Логін</label>
+  <input type="text" id="admin-username" name="username" required maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus>
+  <label for="admin-password">Пароль</label>
+  <input type="password" id="admin-password" name="password" required autocomplete="current-password">
+  <button type="submit" class="p">Увійти</button>
+</form>
+<a href="/">← Повернутися на сайт</a>
+</main></body>
 {% endblock %}

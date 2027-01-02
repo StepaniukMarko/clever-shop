@@ -1,0 +1,43 @@
+{% extends "admin_base.html" %}
+{% block title %}Адміністратори{% endblock %}
+{% block content %}{% if me.role != 'owner' %}<div class="card"><h1>Ваш обліковий запис: {{ me.username }}</h1><p class="muted">Керувати адміністраторами й переглядати журнал може лише власник.</p></div>
+{% else %}
+<div class="card"><h1>Облікові записи</h1><div class="scroll"><table><thead><tr><th>Логін</th><th>Роль</th><th>Стан</th><th>Останній вхід (UTC)</th><th>Сесії</th><th></th></tr></thead><tbody id="users"><tr><td colspan="6">Завантаження…</td></tr></tbody></table></div></div>
+<div class="card"><h2>Додати адміністратора</h2><form id="add" autocomplete="off"><div class="grid">
+<div><label for="u">Логін</label><input id="u" required minlength="3" maxlength="20" pattern="[a-z0-9][a-z0-9._\-]{2,19}" title="a-z, 0-9, крапка, дефіс, підкреслення" autocapitalize="none" spellcheck="false"></div>
+<div><label for="dn">Ім’я (необов’язково)</label><input id="dn" maxlength="100"></div>
+<div><label for="r">Роль</label><select id="r"><option value="manager">Менеджер</option><option value="owner">Власник</option></select></div></div>
+<p class="why">Менеджер працює з товарами, замовленнями й оплатами. Власник також керує обліковими записами.</p>
+<div class="actions"><button class="p">Додати</button></div></form></div>
+<div class="card"><h2>Журнал дій</h2><div class="scroll"><table><thead><tr><th>Час (UTC)</th><th>Хто</th><th>Дія</th><th>Об’єкт</th><th>Результат</th><th>IP</th></tr></thead><tbody id="audit"></tbody></table></div></div>
+{% endif %}{% endblock %}
+{% block scripts %}<dialog id="dlg" aria-labelledby="dt"><form id="df"><h2 id="dt"></h2><p id="dx" class="muted"></p>
+<div id="dn2"><label for="np">Тимчасовий пароль для цього користувача (від 12 символів)</label><input id="np" type="text" autocomplete="off" spellcheck="false" maxlength="128"></div>
+<div id="dp"><label for="cp">Ваш власний пароль</label><input id="cp" type="password" autocomplete="current-password"></div>
+<div id="de" class="note err" role="alert" hidden style="margin-top:.8rem"></div>
+<div class="actions"><button type="button" class="o" id="dc">Скасувати</button><button class="p" id="dok">Підтвердити</button></div></form></dialog>
+
+{% if me.role == 'owner' %}<script>
+const $=s=>document.querySelector(s),CSRF=$('meta[name=csrf-token]').content,ME={{ me.id }};
+const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when=v=>v?v.slice(0,19).replace('T',' '):'—';
+function toast(m){const t=$('#toast');t.textContent=m;t.className='on';clearTimeout(toast.t);toast.t=setTimeout(()=>t.className='',4000)}
+async function get(u){const r=await fetch('/admin/users/api/'+u);if(r.status===401){location.href='/admin/login';throw 0}return r.json()}
+async function post(u,b){const r=await fetch('/admin/users/api/'+u,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},body:JSON.stringify(b)});
+  const j=await r.json().catch(()=>({}));if(r.status===401){location.href='/admin/login';throw 0}if(!r.ok)throw new Error(j.error||'Помилка');return j}
+const ROLE={owner:'Власник',manager:'Менеджер'};
+const DO={block:['Заблокувати','Вхід стане неможливим, усі сесії завершаться одразу.',0,0],unblock:['Розблокувати','Користувач знову зможе входити.',0,1],signout:['Завершити сесії','Користувачу доведеться увійти знову.',0,0],
+ 'reset-password':['Скинути пароль','Передайте тимчасовий пароль особисто. Під час входу користувач задасть власний.',1,1],'make-owner':['Зробити власником','Власник керує всіма обліковими записами.',0,1],'make-manager':['Зробити менеджером','Користувач більше не керуватиме обліковими записами.',0,1]};
+async function load(){const [a,b]=[await get('list'),await get('audit')];
+ $('#users').innerHTML=a.users.map(u=>{const acts=u.id===ME?['signout']:[u.is_active?'block':'unblock','signout','reset-password',u.role==='owner'?'make-manager':'make-owner'];
+  return `<tr><td><strong>${esc(u.username)}</strong>${u.id===ME?' <span class="muted">(ви)</span>':''}<br><span class="muted">${esc(u.display_name)}</span></td><td>${ROLE[u.role]||esc(u.role)}</td><td><span class="tag ${u.is_active?'ok':'bad'}">${u.is_active?'активний':'заблокований'}</span>${u.must_change_password?' <span class="tag">тимчасовий пароль</span>':''}</td><td>${when(u.last_login_at)}</td><td>${u.sessions}</td><td><div class="actions">${acts.map(x=>`<button class="o" data-id="${u.id}" data-name="${esc(u.username)}" data-act="${x}">${DO[x][0]}</button>`).join('')}</div></td></tr>`}).join('');
+ $('#audit').innerHTML=b.entries.map(e=>`<tr><td>${when(e.at)}</td><td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}${e.detail?'<br><span class="muted">'+esc(e.detail)+'</span>':''}</td><td>${esc(e.result)}</td><td>${esc(e.ip)}</td></tr>`).join('')}
+let run=null;
+function ask(title,text,needNew,needOwn,fn){$('#dt').textContent=title;$('#dx').textContent=text;$('#dn2').hidden=!needNew;$('#dp').hidden=!needOwn;$('#np').required=!!needNew;$('#cp').required=!!needOwn;$('#np').value=$('#cp').value='';$('#de').hidden=true;run=fn;$('#dlg').showModal()}
+$('#dc').onclick=()=>$('#dlg').close();
+$('#df').onsubmit=async ev=>{ev.preventDefault();$('#dok').disabled=true;try{await run({current_password:$('#cp').value,new_password:$('#np').value});$('#dlg').close();toast('Готово');await load()}catch(e){if(e){$('#de').textContent=e.message;$('#de').hidden=false}}finally{$('#dok').disabled=false;$('#np').value=$('#cp').value=''}};
+document.addEventListener('click',ev=>{const b=ev.target.closest('button[data-act]');if(!b)return;const d=DO[b.dataset.act];ask(d[0]+': '+b.dataset.name,d[1],d[2],d[3],p=>post(b.dataset.id+'/'+b.dataset.act,p))});
+$('#add').onsubmit=ev=>{ev.preventDefault();const u=$('#u').value.trim();ask('Додати: '+u,'Користувач задасть власний пароль під час першого входу.',1,1,async p=>{await post('create',Object.assign(p,{username:u,display_name:$('#dn').value,role:$('#r').value}));$('#add').reset()})};
+load();
+</script>{% endif %}
+{% endblock %}

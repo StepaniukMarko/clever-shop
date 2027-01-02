@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% import '_v3.html' as v3 with context %}
+{% block title %}400 — Сторінка застаріла — CLEVER Smart Wear{% endblock %}
+{% block robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block content %}{{ v3.head('400', 'Сторінка застаріла') }}
+<div class="w2"><div class="doc"><p>З міркувань безпеки запит не виконано. Оновіть сторінку та спробуйте ще раз.</p><p class="aft"><a class="btn" href="{{ request.path if request.path in ('/login', '/register', '/admin/login') else '/' }}">Оновити</a></p></div></div>{% endblock %}

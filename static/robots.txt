@@ -6,6 +6,7 @@ Disallow: /checkout
 Disallow: /login
 Disallow: /register
 Disallow: /thank-you/
-Disallow: /static/
+Disallow: /order/
+Disallow: /account
 
 Sitemap: https://www.clevershop.vn.ua/sitemap.xml

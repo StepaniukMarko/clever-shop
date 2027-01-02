@@ -1,0 +1,185 @@
+{% extends "admin_base.html" %}
+{% block title %}Каталог{% endblock %}
+{% block content %}<h1>Керування каталогом</h1><div id="tabs" role="group" aria-label="Розділи каталогу"></div><div id="view"></div>{% endblock %}
+{% block scripts %}<script>
+const GENDERS = {{ genders|tojson }};
+const CSRF = document.querySelector('meta[name=csrf-token]').content;
+const $ = (s, r=document) => r.querySelector(s);
+function h(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs||{})){
+    if (k==='class') e.className=v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v===true) e.setAttribute(k,''); else if (v!==false && v!=null) e.setAttribute(k,v);
+  }
+  for (const k of kids.flat()) if (k!=null && k!==false) e.append(k.nodeType?k:document.createTextNode(k));
+  return e;
+}
+let toastT; function toast(msg, err){ const t=$('#toast'); t.textContent=msg; t.className='on'+(err?' err':''); clearTimeout(toastT); toastT=setTimeout(()=>t.className='',err?5000:2200); }
+async function api(method, url, data){
+  const o={method,headers:{'X-CSRFToken':CSRF}};
+  if (data instanceof FormData) o.body=data; else if (data!==undefined){o.headers['Content-Type']='application/json';o.body=JSON.stringify(data);}
+  const r = await fetch('/admin/catalog/api'+url,o);
+  let j={}; try{j=await r.json()}catch(_){}
+  if (r.status===401){ location.href='/admin/login'; throw new Error('401'); }
+  if (!r.ok){ let m=j.error||('Помилка '+r.status); if(j.usage) m+=' — '+Object.entries(j.usage).map(([k,v])=>k+': '+v).join(', '); toast(m,true); throw new Error(m); }
+  return j;
+}
+const act = async (fn, ok) => { try { await fn(); if(ok) toast(ok); } catch(e){ /* toast already shown */ } };
+const money = n => n==null?'—':new Intl.NumberFormat('uk-UA').format(n)+' грн';
+
+const TABS = [['products','Товари'],['categories','Категорії'],['brands','Бренди'],['colors','Кольори'],['materials','Матеріали'],['sizes','Розмірні сітки']];
+let state = {cats:[],brands:[],colors:[],materials:[],scales:[]};
+async function loadRefs(){
+  const [cats,brands,colors,materials,scales] = await Promise.all(['/categories','/brands','/colors','/materials','/size-scales'].map(u=>api('GET',u)));
+  Object.assign(state,{cats,brands,colors,materials,scales});
+}
+function nav(cur){ const n=$('#tabs'); n.replaceChildren(...TABS.map(([k,t])=>h('button',{class:k===cur?'on':'',onclick:()=>go(k)},t))); }
+async function go(tab){ nav(tab); const v=$('#view'); v.replaceChildren(h('p',{class:'muted'},'Завантаження…')); await loadRefs(); v.replaceChildren(); await VIEWS[tab](v); history.replaceState(null,'','#'+tab); markNav(); }
+
+/* ---------- simple named lists (brands / colors / materials) ---------- */
+function named(path, label, extra){
+  return async v=>{
+    const items = state[path];
+    const name = h('input',{placeholder:'Назва',maxlength:100,'aria-label':'Назва'});
+    const hex = extra==='color'? h('input',{type:'color',value:'#000000','aria-label':'Колір'}) : null;
+    const noHex = extra==='color'? h('label',{class:'chk'},h('input',{type:'checkbox',id:'nohex',checked:true}),'без коду'):null;
+    v.append(h('div',{class:'card'},h('h2',{},label+' ('+items.length+')'),
+      h('div',{class:'toolbar'},name,hex,noHex,h('button',{class:'b p',onclick:()=>act(async()=>{
+        const d={name:name.value}; if(hex&&!(noHex.firstChild.checked)) d.hex_code=hex.value;
+        await api('POST','/'+path,d); await go(path);},'Додано')},'Додати')),
+      h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},h('th',{},'Назва'),h('th',{},'Slug'),h('th',{},'У товарах'),h('th',{},'Статус'),h('th',{}))),
+        h('tbody',{},items.map(o=>h('tr',{},
+          h('td',{},extra==='color'&&o.hex_code?h('span',{class:'sw',style:'background:'+o.hex_code}):null,o.name),
+          h('td',{class:'muted'},o.slug),h('td',{},String(o.usage)),
+          h('td',{},h('span',{class:'tag'+(o.is_active?'':' off')},o.is_active?'активний':'прихований')),
+          h('td',{},h('button',{class:'b s',onclick:()=>act(async()=>{const n=prompt('Нова назва',o.name); if(n&&n!==o.name){await api('PUT',`/${path}/${o.id}`,{name:n});await go(path);}},'Збережено')},'Перейменувати'),' ',
+            h('button',{class:'b s',onclick:()=>act(async()=>{await api('PUT',`/${path}/${o.id}`,{is_active:!o.is_active});await go(path);})},o.is_active?'Приховати':'Показати'),' ',
+            h('button',{class:'d b s',disabled:o.usage>0,title:o.usage>0?'Використовується — видалення заборонене':'',onclick:()=>{ if(confirm('Видалити «'+o.name+'»?')) act(async()=>{await api('DELETE',`/${path}/${o.id}`);await go(path);},'Видалено'); }},'Видалити'))))))) ));
+  };
+}
+
+/* ---------- categories ---------- */
+function scaleSel(val, none){ return h('select',{},h('option',{value:''},none),state.scales.map(s=>h('option',{value:s.id,selected:s.id===val},s.name))); }
+async function viewCategories(v){
+  const roots = state.cats.filter(c=>!c.parent_id);
+  const name = h('input',{placeholder:'Назва категорії',maxlength:100});
+  const parent = h('select',{},h('option',{value:''},'— корінь —'),roots.map(r=>h('option',{value:r.id},r.name)));
+  v.append(h('div',{class:'card'},h('h2',{},'Нова категорія / підкатегорія'),
+    h('div',{class:'toolbar'},name,parent,h('button',{class:'b p',onclick:()=>act(async()=>{
+      await api('POST','/categories',{name:name.value,parent_id:parent.value?+parent.value:null}); await go('categories');},'Додано')},'Додати'))));
+  const rows=[]; const mk=(c,ind)=>{
+    const sz=scaleSel(c.size_scale_id,'— без розмірів —'), ln=scaleSel(c.length_scale_id,'— без довжини —');
+    const save=()=>act(async()=>{await api('PUT','/categories/'+c.id,{size_scale_id:sz.value?+sz.value:null,length_scale_id:ln.value?+ln.value:null});await go('categories');},'Збережено');
+    rows.push(h('tr',{},h('td',{style:'padding-left:'+(ind?2:.6)+'rem'},ind?'↳ ':'',h('b',{},c.name)),h('td',{class:'muted'},c.slug||'—'),
+      h('td',{},String(c.products)),h('td',{},sz,' ',ln),
+      h('td',{},h('input',{type:'number',value:c.position,min:0,style:'width:4.5rem','aria-label':'Порядок',onchange:e=>act(async()=>{await api('PUT','/categories/'+c.id,{position:+e.target.value});await go('categories');},'Збережено')})),
+      h('td',{},h('button',{class:'b s',onclick:save},'Зберегти сітки'),' ',
+        h('button',{class:'b s',onclick:()=>act(async()=>{const n=prompt('Нова назва',c.name);if(n&&n!==c.name){await api('PUT','/categories/'+c.id,{name:n});await go('categories');}},'Збережено')},'Назва'),' ',
+        h('button',{class:'b s',onclick:()=>act(async()=>{await api('PUT','/categories/'+c.id,{is_active:!c.is_active});await go('categories');})},c.is_active?'Приховати':'Показати'),' ',
+        h('button',{class:'d b s',disabled:c.products>0||c.children>0,title:(c.products||c.children)?'Є товари або підкатегорії':'',onclick:()=>{if(confirm('Видалити «'+c.name+'»?'))act(async()=>{await api('DELETE','/categories/'+c.id);await go('categories');},'Видалено');}},'Видалити'))));
+  };
+  roots.forEach(r=>{mk(r,0); state.cats.filter(c=>c.parent_id===r.id).forEach(c=>mk(c,1));});
+  v.append(h('div',{class:'card scroll'},h('table',{},h('thead',{},h('tr',{},['Категорія','Slug','Товарів','Розмірна сітка / довжина','Порядок',''].map(x=>h('th',{},x)))),h('tbody',{},rows))));
+}
+
+/* ---------- size scales ---------- */
+async function viewSizes(v){
+  const code=h('input',{placeholder:'code (a-z, 0-9, _)',maxlength:40}), nm=h('input',{placeholder:'Назва сітки',maxlength:100});
+  v.append(h('div',{class:'card'},h('h2',{},'Нова розмірна сітка'),h('div',{class:'toolbar'},code,nm,h('button',{class:'b p',onclick:()=>act(async()=>{await api('POST','/size-scales',{code:code.value,name:nm.value});await go('sizes');},'Додано')},'Додати'))));
+  state.scales.forEach(s=>{
+    const lab=h('input',{placeholder:'Новий розмір',maxlength:20,style:'width:9rem'});
+    v.append(h('div',{class:'card'},h('h2',{},s.name,' ',h('span',{class:'muted'},'('+s.code+', категорій: '+s.used_by_categories+')')),
+      h('div',{},s.values.map(x=>h('span',{class:'tag',style:'margin:.15rem;padding:.25rem .5rem'},x.label,' ',
+        h('a',{href:'#',title:x.usage?'Використовується у '+x.usage+' варіантах':'Видалити',style:'text-decoration:none;color:'+(x.usage?'#bbb':'var(--red)'),onclick:e=>{e.preventDefault();if(x.usage)return toast('Розмір використовується у варіантах',true);act(async()=>{await api('DELETE','/size-values/'+x.id);await go('sizes');},'Видалено');}},'×')))),
+      h('div',{class:'toolbar',style:'margin-top:.6rem'},lab,h('button',{class:'b s',onclick:()=>act(async()=>{await api('POST',`/size-scales/${s.id}/values`,{label:lab.value});await go('sizes');},'Додано')},'Додати розмір'),
+        h('button',{class:'d b s',disabled:s.used_by_categories>0||s.values.some(x=>x.usage>0),onclick:()=>{if(confirm('Видалити сітку?'))act(async()=>{await api('DELETE','/size-scales/'+s.id);await go('sizes');},'Видалено');}},'Видалити сітку'))));
+  });
+}
+
+/* ---------- products ---------- */
+let pq='', ppage=1;
+async function viewProducts(v){
+  const q=h('input',{type:'search',placeholder:'Пошук за назвою…',value:pq,'aria-label':'Пошук'});
+  const list=h('div',{class:'card scroll'});
+  const load=async()=>{
+    const r=await api('GET',`/products?q=${encodeURIComponent(q.value)}&page=${ppage}&per_page=25`);
+    list.replaceChildren(h('table',{},h('thead',{},h('tr',{},['№','Назва','Категорія','Бренд','Ціна','Варіантів','Залишок (сума)','Фото'].map(x=>h('th',{},x)))),
+      h('tbody',{},r.items.map(p=>h('tr',{class:'clk',tabindex:0,onclick:()=>openProduct(v,p.id),onkeydown:e=>{if(e.key==='Enter')openProduct(v,p.id);}},
+        h('td',{},String(p.id)),h('td',{},h('b',{},p.name)),h('td',{},p.category||'—'),h('td',{},p.brand||h('span',{class:'muted'},p.legacy_brand?p.legacy_brand+' (старе)':'—')),
+        h('td',{},money(p.price)),h('td',{},String(p.variants_count)),h('td',{},p.variants_count?String(p.stock_total):h('span',{class:'muted'},'— (старий залишок: '+(p.legacy_stock??'?')+')')),h('td',{},String(p.images_count)))))),
+      h('div',{class:'toolbar',style:'margin-top:.6rem'},h('span',{class:'muted'},`Усього: ${r.total}`),
+        h('button',{class:'b s',disabled:ppage<=1,onclick:()=>{ppage--;load();}},'←'),h('span',{},'стор. '+r.page),h('button',{class:'b s',disabled:r.page*r.per_page>=r.total,onclick:()=>{ppage++;load();}},'→')));
+  };
+  q.addEventListener('input',()=>{pq=q.value;ppage=1;clearTimeout(q._t);q._t=setTimeout(load,250);});
+  v.append(h('div',{class:'toolbar'},q,h('button',{class:'b p',onclick:()=>openProduct(v,null)},'+ Новий товар')),list);
+  await load();
+}
+const catOptions = sel => state.cats.filter(c=>!c.parent_id).map(r=>h('optgroup',{label:r.name},h('option',{value:r.id,selected:sel===r.id},r.name+' (корінь)'),state.cats.filter(c=>c.parent_id===r.id).map(c=>h('option',{value:c.id,selected:sel===c.id},c.name))));
+async function openProduct(v, id){
+  const p = id? await api('GET','/products/'+id) : {name:'',price:'',category_id:null,brand_id:null,material_id:null,gender:'унісекс',sku:'',description:'',variants:[],images:[]};
+  const f={name:h('input',{value:p.name,maxlength:200}),price:h('input',{type:'number',step:'0.01',min:'0.01',value:p.price}),
+    cat:h('select',{},catOptions(p.category_id)),brand:h('select',{},h('option',{value:''},'— без бренду —'),state.brands.filter(b=>b.is_active||b.id===p.brand_id).map(b=>h('option',{value:b.id,selected:b.id===p.brand_id},b.name))),
+    mat:h('select',{},h('option',{value:''},'— не вказано —'),state.materials.map(m=>h('option',{value:m.id,selected:m.id===p.material_id},m.name))),
+    gender:h('select',{},GENDERS.map(g=>h('option',{value:g,selected:g===p.gender},g))),sku:h('input',{value:p.sku||'',maxlength:100}),desc:h('textarea',{},p.description||'')};
+  const body=()=>({name:f.name.value,price:f.price.value,category_id:+f.cat.value,brand_id:f.brand.value?+f.brand.value:null,material_id:f.mat.value?+f.mat.value:null,gender:f.gender.value,sku:f.sku.value,description:f.desc.value});
+  v.replaceChildren(h('div',{class:'toolbar'},h('button',{class:'b s',onclick:()=>go('products')},'← До списку')),
+    h('div',{class:'card'},h('h2',{},id?`Товар №${id}`:'Новий товар'),
+      !id?null:h('div',{class:'note'},'Старі поля (залишок ',h('b',{},String(p.legacy_stock??'—')),', розміри «',h('b',{},p.legacy_sizes||'—'),'», бренд «',h('b',{},p.legacy_brand||'—'),'») збережені для звірки й не змінюються. Нові залишки вводяться по варіантах нижче.'),
+      h('div',{class:'row'},h('div',{},h('label',{},'Назва'),f.name),h('div',{},h('label',{},'Ціна, грн (базова)'),f.price)),
+      h('div',{class:'row'},h('div',{},h('label',{},'Категорія'),f.cat),h('div',{},h('label',{},'Бренд'),f.brand),h('div',{},h('label',{},'Матеріал'),f.mat),h('div',{},h('label',{},'Стать'),f.gender),h('div',{},h('label',{},'Артикул'),f.sku)),
+      h('label',{},'Опис'),f.desc,
+      h('div',{class:'toolbar',style:'margin-top:.7rem'},h('button',{class:'b p',onclick:()=>act(async()=>{
+        if(id){await api('PUT','/products/'+id,body()); await openProduct(v,id);} else {const r=await api('POST','/products',body()); await openProduct(v,r.id);}},'Збережено')},'Зберегти'),
+        id?h('span',{class:'muted'},'Слуг: '+(p.slug||'—')):null)),
+    id?variantsCard(v,p):h('div',{class:'note'},'Після збереження можна додати варіанти та фото.'),
+    id?imagesCard(v,p):null);
+}
+function variantsCard(v,p){
+  const cat=state.cats.find(c=>c.id===p.category_id)||{};
+  const sScale=state.scales.find(s=>s.id===cat.size_scale_id), lScale=state.scales.find(s=>s.id===cat.length_scale_id);
+  const colSel=h('select',{},h('option',{value:''},'— без кольору —'),state.colors.filter(c=>c.is_active).map(c=>h('option',{value:c.id},c.name)));
+  const szChecks=sScale?sScale.values.map(x=>h('label',{class:'chk'},h('input',{type:'checkbox',value:x.id,name:'sz'}),x.label)):[];
+  const lnChecks=lScale?lScale.values.map(x=>h('label',{class:'chk'},h('input',{type:'checkbox',value:x.id,name:'ln'}),x.label)):[];
+  const colChecks=state.colors.filter(c=>c.is_active).map(c=>h('label',{class:'chk'},h('input',{type:'checkbox',value:c.id,name:'col'}),c.hex_code?h('span',{class:'sw',style:'background:'+c.hex_code}):null,c.name));
+  const picked=(n,r)=>[...r.querySelectorAll(`input[name=${n}]:checked`)].map(i=>+i.value);
+  const gen=h('div',{class:'card',style:'background:#f8f9f8'},h('h3',{style:'margin-top:0'},'Створити варіанти (залишок = 0)'),
+    sScale?h('div',{},h('label',{},'Розміри — '+sScale.name),szChecks):h('div',{class:'muted'},'Категорія не має розмірної сітки → один варіант «без розміру».'),
+    lScale?h('div',{},h('label',{},'Довжини — '+lScale.name),lnChecks):null,
+    colChecks.length?h('div',{},h('label',{},'Кольори'),colChecks):h('div',{class:'muted'},'Немає кольорів — додайте у вкладці «Кольори» (або створіть варіанти без кольору).'),
+    h('button',{class:'b p',style:'margin-top:.5rem',onclick:()=>act(async()=>{
+      const r=await api('POST',`/products/${p.id}/variants/generate`,{size_value_ids:picked('sz',gen),length_value_ids:picked('ln',gen),color_ids:picked('col',gen)});
+      toast(`Створено: ${r.created}, вже були: ${r.skipped}`); await openProduct($('#view'),p.id);})},'Створити'));
+  const rows=p.variants.map(x=>{
+    const st=h('input',{type:'number',min:0,value:x.stock,'aria-label':'Залишок'}), pr=h('input',{type:'number',min:0.01,step:'0.01',value:x.price_override??'',placeholder:'базова','aria-label':'Ціна варіанта'});
+    const ia=h('input',{type:'checkbox',checked:x.is_active,'aria-label':'Активний'});
+    return h('tr',{},h('td',{},x.size||'—'),h('td',{},lScale?(x.length||'—'):null),h('td',{},x.color||'—'),h('td',{},st),h('td',{},pr),h('td',{class:'muted'},money(x.effective_price)),h('td',{},ia),
+      h('td',{},h('button',{class:'b s',onclick:()=>act(async()=>{await api('PUT','/variants/'+x.id,{...(+st.value===x.stock?{}:{stock:+st.value,stock_was:x.stock}),price_override:pr.value===''?null:pr.value,is_active:ia.checked});await openProduct($('#view'),p.id);},'Збережено')},'Зберегти'),' ',
+        h('button',{class:'d b s',onclick:()=>{if(confirm('Видалити варіант?'))act(async()=>{await api('DELETE','/variants/'+x.id);await openProduct($('#view'),p.id);},'Видалено');}},'×')));
+  });
+  return h('div',{class:'card'},h('h2',{},'Варіанти ('+p.variants.length+')'),
+    p.variants.length?h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},['Розмір',lScale?'Довжина':'','Колір','Залишок','Ціна варіанта, грн','Діє','Активний',''].map(t=>h('th',{},t)))),h('tbody',{},rows))):h('p',{class:'muted'},'Варіантів ще немає. Залишки не переносяться зі старого поля автоматично — введіть фактичні.'),gen);
+}
+function imagesCard(v,p){
+  const grid=h('div',{class:'imgs'}); let dragId=null;
+  p.images.forEach(i=>{
+    const d=h('div',{class:'img',draggable:'true'},h('img',{src:i.url,alt:i.alt||'',loading:'lazy'}),i.is_primary?h('span',{class:'pr'},'головне'):null,
+      h('div',{style:'display:flex;gap:.25rem;margin-top:.3rem'},i.is_primary?null:h('button',{class:'b s',onclick:()=>act(async()=>{await api('PUT','/images/'+i.id,{is_primary:true});await openProduct($('#view'),p.id);})},'Головне'),
+        h('button',{class:'d b s',onclick:()=>{if(confirm('Видалити фото?'))act(async()=>{await api('DELETE','/images/'+i.id);await openProduct($('#view'),p.id);});}},'×')));
+    d.addEventListener('dragstart',()=>{dragId=i.id;}); d.addEventListener('dragover',e=>{e.preventDefault();d.classList.add('over');}); d.addEventListener('dragleave',()=>d.classList.remove('over'));
+    d.addEventListener('drop',e=>{e.preventDefault(); if(dragId===i.id)return; const ids=p.images.map(x=>x.id); ids.splice(ids.indexOf(dragId),1); ids.splice(ids.indexOf(i.id),0,dragId);
+      act(async()=>{await api('PUT',`/products/${p.id}/images/order`,{ids});await openProduct($('#view'),p.id);},'Порядок збережено');});
+    grid.append(d);
+  });
+  const file=h('input',{type:'file',accept:'image/jpeg,image/png,image/webp,image/gif',multiple:true});
+  return h('div',{class:'card'},h('h2',{},'Фото ('+p.images.length+'/12)'),
+    p.images.length?grid:h('p',{class:'muted'},'Фото немає — на вітрині показується брендований плейсхолдер.'),
+    h('p',{class:'muted'},'Перетягніть, щоб змінити порядок. Перше — головне. JPEG/PNG/WebP/GIF до 8 МБ.'),
+    h('div',{class:'toolbar'},file,h('button',{class:'b p',onclick:()=>act(async()=>{const fd=new FormData();[...file.files].forEach(f=>fd.append('images',f));if(!file.files.length)return toast('Оберіть файли',true);
+      await api('POST',`/products/${p.id}/images`,fd);await openProduct($('#view'),p.id);},'Завантажено')},'Завантажити')));
+}
+
+const VIEWS={products:viewProducts,categories:viewCategories,brands:named('brands','Бренди'),colors:named('colors','Кольори','color'),materials:named('materials','Матеріали'),sizes:viewSizes};
+addEventListener('hashchange',()=>{const t=location.hash.slice(1);if(t in VIEWS)go(t)});
+go(location.hash.slice(1) in VIEWS ? location.hash.slice(1) : 'products');
+</script>
+{% endblock %}
